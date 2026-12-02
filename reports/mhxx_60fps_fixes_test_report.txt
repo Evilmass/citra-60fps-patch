@@ -1,0 +1,394 @@
+# MHXX 3DS v1.4.0 60FPS Fixes - Unit Test Verification Report
+# Binary: citra_2104_60fps/bin/tests.exe (Release|x64, base commit 70403123c)
+
+=== 1. Focused Suite: tests.exe "MhxxFpsFixes*" -s ===
+Filters: "MhxxFpsFixes*"
+Randomness seeded to: 2220123231
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+tests.exe is a Catch2 v3.3.2 host application.
+Run with -? for options
+
+-------------------------------------------------------------------------------
+MhxxFpsFixes[Lcd60HzTiming]
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(85)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(86): PASSED:
+  REQUIRE( VideoCore::FRAME_TICKS == 4468531ull )
+with expansion:
+  4468531 (0x442f33) == 4468531 (0x442f33)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(87): PASSED:
+  REQUIRE( std::fabs(SCREEN_REFRESH_RATE - 60.0) < 1e-5 )
+with expansion:
+  0.0000008951 < 0.00001
+
+-------------------------------------------------------------------------------
+MhxxFpsFixes[SignatureAndVirtualTrampolines]
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(90)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(95): PASSED:
+  REQUIRE_FALSE( fixes.IsActive() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(96): PASSED:
+  REQUIRE_FALSE( fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(100): PASSED:
+  REQUIRE_FALSE( fixes.IsActive() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(101): PASSED:
+  REQUIRE_FALSE( fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(106): PASSED:
+  REQUIRE_FALSE( fixes.IsActive() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(111): PASSED:
+  REQUIRE( fixes.IsActive() )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(114): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE) == 0xEF0000F0u )
+with expansion:
+  {?} == 4009754864 (0xef0000f0)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(115): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::FN_W04_UPDATE) == 0xEF0000F2u )
+with expansion:
+  {?} == 4009754866 (0xef0000f2)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(116): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::FN_W10_UPDATE) == 0xEF0000F4u )
+with expansion:
+  {?} == 4009754868 (0xef0000f4)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(119): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_ATK_EXEC) == MhxxFpsFixes::ORIG_ATK_WORD0 )
+with expansion:
+  {?} == 3912057328 (0xe92d41f0)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(120): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_ATK_BR) == 0xEA22AFF5u )
+with expansion:
+  {?} == 3928141813 (0xea22aff5)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(121): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_ATK_RET) == 0xEF0000F1u )
+with expansion:
+  {?} == 4009754865 (0xef0000f1)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(123): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_W04_EXEC) == MhxxFpsFixes::ORIG_W04_WORD0 )
+with expansion:
+  {?} == 3912057840 (0xe92d43f0)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(124): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_W04_BR) == 0xEA104096u )
+with expansion:
+  {?} == 3926933654 (0xea104096)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(125): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_W04_RET) == 0xEF0000F3u )
+with expansion:
+  {?} == 4009754867 (0xef0000f3)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(127): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_W10_EXEC) == MhxxFpsFixes::ORIG_W10_WORD0 )
+with expansion:
+  {?} == 3912057328 (0xe92d41f0)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(128): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_W10_BR) == 0xEA106A41u )
+with expansion:
+  {?} == 3926944321 (0xea106a41)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(129): PASSED:
+  REQUIRE( fixes.ReadCode(MhxxFpsFixes::TRAMP_W10_RET) == 0xEF0000F5u )
+with expansion:
+  {?} == 4009754869 (0xef0000f5)
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(132): PASSED:
+  REQUIRE_FALSE( fixes.ReadCode(0x00BF2500u).has_value() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(133): PASSED:
+  REQUIRE_FALSE( fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE + 4u).has_value() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(137): PASSED:
+  REQUIRE( fixes.IsActive() )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(140): PASSED:
+  REQUIRE_FALSE( fixes.IsActive() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(141): PASSED:
+  REQUIRE_FALSE( fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(146): PASSED:
+  REQUIRE( fixes.IsActive() )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(149): PASSED:
+  REQUIRE_FALSE( fixes.IsActive() )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(150): PASSED:
+  REQUIRE_FALSE( fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value() )
+with expansion:
+  !false
+
+-------------------------------------------------------------------------------
+MhxxFpsFixes[AtkStepMonsterAndHunterWindows]
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(153)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(183): PASSED:
+  REQUIRE( fixes.ApplyAtkPre(ATK_MON, mem, slot) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(184): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_DELAY), 82.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(185): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN), 21.802f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(191): PASSED:
+  REQUIRE( fixes.ApplyAtkPre(ATK_MON, mem, slot) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(192): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN), open_after_start) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(203): PASSED:
+  REQUIRE( fixes.ApplyAtkPre(ATK_HUNTER_WPN, mem, slot) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(204): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_HUNTER_WPN + MhxxFpsFixes::AT_DELAY), 1.5f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(205): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_HUNTER_WPN + MhxxFpsFixes::AT_OPEN), 13.5f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(214): PASSED:
+  REQUIRE_FALSE( fixes.ApplyAtkPre(ATK_HUNTER_SHELL, mem, slot) )
+with expansion:
+  !false
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(215): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_DELAY), 0.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(216): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_OPEN), 15.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(223): PASSED:
+  REQUIRE( fixes.ApplyAtkPre(ATK_MON, mem, slot) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(224): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_DELAY), 82.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(225): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN), 20.0f) )
+with expansion:
+  true
+
+-------------------------------------------------------------------------------
+MhxxFpsFixes[ShellStepBowgunPierce60Fps]
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(228)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(246): PASSED:
+  REQUIRE( ApproxEqual(engine_seen_age_before_step, 13.001f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(253): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 600.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(254): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 12.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(265): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 600.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(266): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 12.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(278): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 800.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(279): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 16.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(285): PASSED:
+  REQUIRE( mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE) > 0.0f )
+with expansion:
+  1.991f > 0.0f
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(295): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 12.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(305): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 200.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(306): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 14.0f) )
+with expansion:
+  true
+
+-------------------------------------------------------------------------------
+MhxxFpsFixes[ShellStepBowPierceArrow60Fps]
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(309)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(368): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ARROW1 + MhxxFpsFixes::SH_POS), 340.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(369): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ARROW1 + MhxxFpsFixes::AR_REARM), 0.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(373): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ARROW2 + MhxxFpsFixes::SH_POS), 340.0f) )
+with expansion:
+  true
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\core\mhxx_fps_fixes.cpp(374): PASSED:
+  REQUIRE( ApproxEqual(mem.ReadF32(ARROW2 + MhxxFpsFixes::AR_REARM), 0.0f) )
+with expansion:
+  true
+
+===============================================================================
+All tests passed (57 assertions in 5 test cases)
+
+
+=== 2. Full Citra Suite: tests.exe ===
+Randomness seeded to: 3491931495
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+tests.exe is a Catch2 v3.3.2 host application.
+Run with -? for options
+
+-------------------------------------------------------------------------------
+DSP LLE vs HLE
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\hle\hle.cpp(17)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\hle\hle.cpp(39): SKIPPED:
+explicitly with message:
+  Test requires dspaudio.cdc
+
+Couldn't find dspfirm
+-------------------------------------------------------------------------------
+Verify SourceStatus::Status::last_buffer_id 1
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\hle\source.cpp(8)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\hle\source.cpp(41): SKIPPED:
+explicitly with message:
+  Couldn't load firmware
+
+Couldn't find dspfirm
+-------------------------------------------------------------------------------
+Verify SourceStatus::Status::last_buffer_id 2
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\hle\source.cpp(168)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\hle\source.cpp(201): SKIPPED:
+explicitly with message:
+  Couldn't load firmware
+
+-------------------------------------------------------------------------------
+DSP LLE Sanity
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\lle\lle.cpp(17)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\lle\lle.cpp(33): SKIPPED:
+explicitly with message:
+  Test requires dspaudio.cdc
+
+Couldn't find dspfirm
+-------------------------------------------------------------------------------
+AudioTest-BiquadFilter
+-------------------------------------------------------------------------------
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\merryhime_3ds_audio\audio_test_biquad_filter.cpp(8)
+...............................................................................
+
+C:\Users\Evilmass\Desktop\citra\2104\src\tests\audio_core\merryhime_3ds_audio\audio_test_biquad_filter.cpp(36): SKIPPED:
+explicitly with message:
+  Couldn't load firmware
+
+===============================================================================
+test cases:  44 |  39 passed | 5 skipped
+assertions: 603 | 603 passed
+

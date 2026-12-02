@@ -1,0 +1,284 @@
+# MHXX 3DS JP v1.4.0 60FPS Fix Reverse-Engineering Disassembly Evidence
+# Source: extracted/update/main/exefs/code.bin
+# SHA-256: 6f66928e0deecdcd20c3b0e67c614e6313dfe92c8dc0b9ba2d7a906d1efe4fe8
+# VA Mapping: VA = file_offset + 0x00100000
+
+=== Engine Tick Frequency (268111856 Hz -> [sys+0x1B0]) (0x00624520 .. 0x00624580) ===
+# Verifies MHXX internal clock constant 0x0FFB0FF0 = 268111856
+00624520: E2440018  sub        r0, r4, #0x18
+00624524: E8BD8070  pop        {r4, r5, r6, pc}
+00624528: 00CEE4B4  strheq     lr, [lr], #0x44
+0062452C: 00D919C4  sbcseq     r1, sb, r4, asr #19
+00624530: 00D4AC78  sbcseq     sl, r4, r8, ror ip
+00624534: E59F2018  ldr        r2, [pc, #0x18]
+00624538: E1C200D0  ldrd       r0, r1, [r2]
+0062453C: E1903001  orrs       r3, r0, r1
+00624540: 1A000002  bne        #0x624550
+00624544: E59F000C  ldr        r0, [pc, #0xc]
+00624548: E3A01000  mov        r1, #0
+0062454C: E1C200F0  strd       r0, r1, [r2]
+00624550: E12FFF1E  bx         lr
+00624554: 00D4C580  sbcseq     ip, r4, r0, lsl #11
+00624558: 0FFB0FF0  svceq      #0xfb0ff0
+0062455C: EAF368EC  b          #0x2fe914
+00624560: E12FFF1E  bx         lr
+00624564: E92D4010  push       {r4, lr}
+00624568: E1A04000  mov        r4, r0
+0062456C: E59F0014  ldr        r0, [pc, #0x14]
+00624570: EBEC1FAA  bl         #0x12c420
+00624574: E5901000  ldr        r1, [r0]
+00624578: E5912038  ldr        r2, [r1, #0x38]
+0062457C: E1A01004  mov        r1, r4
+
+=== Framework FPS Limiter & Target Read (0x0088E570 .. 0x0088E5C0) ===
+# 0x0088E584 is patched by [60FPS] cheat; reads [sys+0x2C]=60.0f and [sys+0x30]=max_fps
+0088E570: EB0D8E73  bl         #0xbf1f44
+0088E574: EDDF0A7A  vldr       s1, [pc, #0x1e8]
+0088E578: E1A0B000  mov        fp, r0
+0088E57C: EE00BA10  vmov       s0, fp
+0088E580: EE801A89  vdiv.f32   s2, s1, s18
+0088E584: EDD61A0C  vldr       s3, [r6, #0x30]
+0088E588: EEC80A00  vdiv.f32   s1, s16, s0
+0088E58C: EDC60A17  vstr       s1, [r6, #0x5c]
+0088E590: EE898A21  vdiv.f32   s16, s18, s3
+0088E594: EE380A60  vsub.f32   s0, s16, s1
+0088E598: EE210A00  vmul.f32   s0, s2, s0
+0088E59C: EE100A10  vmov       r0, s0
+0088E5A0: E3500101  cmp        r0, #0x40000000
+0088E5A4: BA000009  blt        #0x88e5d0
+0088E5A8: EEBC0AC0  vcvt.u32.f32 s0, s0
+0088E5AC: E51F3068  ldr        r3, [pc, #-0x68]
+0088E5B0: E3A01000  mov        r1, #0
+0088E5B4: EE100A10  vmov       r0, s0
+0088E5B8: E2400001  sub        r0, r0, #1
+0088E5BC: E08C2390  umull      r2, ip, r0, r3
+
+=== MhHitAtk::update Entry & Motion Speed Lookup (OWN_SPEED=+0x2A4) (0x0099BFDC .. 0x0099C0B0) ===
+# Entry words: E92D41F0 / E1A04000; AT_ALIVE=+0x05, AT_OWNER=+0x0C, AT_VIA=+0x10, AT_FLAGS=+0x31, AT_DELAY=+0x5C, AT_OPEN=+0x60, AT_KIND=+0x6D, OWN_SPEED=+0x2A4
+0099BFDC: E92D41F0  push       {r4, r5, r6, r7, r8, lr}
+0099BFE0: E1A04000  mov        r4, r0
+0099BFE4: E590600C  ldr        r6, [r0, #0xc]
+0099BFE8: E3A000FF  mov        r0, #0xff
+0099BFEC: E5C40006  strb       r0, [r4, #6]
+0099BFF0: E5D40005  ldrb       r0, [r4, #5]
+0099BFF4: E3500000  cmp        r0, #0
+0099BFF8: 0A000010  beq        #0x99c040
+0099BFFC: E594700C  ldr        r7, [r4, #0xc]
+0099C000: E3A08000  mov        r8, #0
+0099C004: E3570000  cmp        r7, #0
+0099C008: 11D403B0  ldrhne     r0, [r4, #0x30]
+0099C00C: 13100C01  tstne      r0, #0x100
+0099C010: 13A05000  movne      r5, #0
+0099C014: 0A00000A  beq        #0x99c044
+0099C018: E1A00007  mov        r0, r7
+0099C01C: EB02EBAF  bl         #0xa56ee0
+0099C020: E0841105  add        r1, r4, r5, lsl #2
+0099C024: E5911074  ldr        r1, [r1, #0x74]
+0099C028: E1500001  cmp        r0, r1
+0099C02C: 0A000004  beq        #0x99c044
+0099C030: E2855001  add        r5, r5, #1
+0099C034: E3550004  cmp        r5, #4
+0099C038: 3AFFFFF6  blo        #0x99c018
+0099C03C: E5C48005  strb       r8, [r4, #5]
+0099C040: E8BD81F0  pop        {r4, r5, r6, r7, r8, pc}
+0099C044: E3560000  cmp        r6, #0
+0099C048: E59F00D4  ldr        r0, [pc, #0xd4]
+0099C04C: 11D413B0  ldrhne     r1, [r4, #0x30]
+0099C050: 13110C02  tstne      r1, #0x200
+0099C054: 05900000  ldreq      r0, [r0]
+0099C058: 0D901A17  vldreq     s2, [r0, #0x5c]
+0099C05C: 0A000003  beq        #0x99c070
+0099C060: E5900000  ldr        r0, [r0]
+0099C064: ED960AA9  vldr       s0, [r6, #0x2a4]
+0099C068: EDD00A17  vldr       s1, [r0, #0x5c]
+0099C06C: EE201A80  vmul.f32   s2, s1, s0
+0099C070: ED940A17  vldr       s0, [r4, #0x5c]
+0099C074: EDDF0A2B  vldr       s1, [pc, #0xac]
+0099C078: EEB40AE0  vcmpe.f32  s0, s1
+0099C07C: EEF1FA10  vmrs       apsr_nzcv, fpscr
+0099C080: 8A00001D  bhi        #0x99c0fc
+0099C084: ED940A18  vldr       s0, [r4, #0x60]
+0099C088: EEB40AE0  vcmpe.f32  s0, s1
+0099C08C: EEF1FA10  vmrs       apsr_nzcv, fpscr
+0099C090: D3A00000  movle      r0, #0
+0099C094: D5C40005  strble     r0, [r4, #5]
+0099C098: DAFFFFE8  ble        #0x99c040
+0099C09C: EE300A41  vsub.f32   s0, s0, s2
+0099C0A0: EDD41A19  vldr       s3, [r4, #0x64]
+0099C0A4: EEF41AE0  vcmpe.f32  s3, s1
+0099C0A8: EEF1FA10  vmrs       apsr_nzcv, fpscr
+0099C0AC: ED840A18  vstr       s0, [r4, #0x60]
+
+=== uShellPlw04_000::update Entry & Signed Int Age Compare (240.0f) (0x00500270 .. 0x00500394) ===
+# Entry words: E92D43F0 / E1A04000; 0x0050036C..0x0050037C compares SH_AGE (+0xFFC) via signed integer cmp
+00500270: E92D43F0  push       {r4, r5, r6, r7, r8, sb, lr}
+00500274: E1A04000  mov        r4, r0
+00500278: ED2D8B02  vpush      {d8}
+0050027C: E24DD004  sub        sp, sp, #4
+00500280: EB1194AB  bl         #0x965534
+00500284: E2841A01  add        r1, r4, #0x1000
+00500288: E2811FA2  add        r1, r1, #0x288
+0050028C: E3A06001  mov        r6, #1
+00500290: E5910000  ldr        r0, [r1]
+00500294: E3A07000  mov        r7, #0
+00500298: E3500000  cmp        r0, #0
+0050029C: 0A000004  beq        #0x5002b4
+005002A0: E5D0000C  ldrb       r0, [r0, #0xc]
+005002A4: E2000007  and        r0, r0, #7
+005002A8: E3500002  cmp        r0, #2
+005002AC: 13500001  cmpne      r0, #1
+005002B0: 15817000  strne      r7, [r1]
+005002B4: E2841A01  add        r1, r4, #0x1000
+005002B8: E2811FA5  add        r1, r1, #0x294
+005002BC: E5910000  ldr        r0, [r1]
+005002C0: E3500000  cmp        r0, #0
+005002C4: 0A000004  beq        #0x5002dc
+005002C8: E5D0000C  ldrb       r0, [r0, #0xc]
+005002CC: E2000007  and        r0, r0, #7
+005002D0: E3500002  cmp        r0, #2
+005002D4: 13500001  cmpne      r0, #1
+005002D8: 15817000  strne      r7, [r1]
+005002DC: E2845A01  add        r5, r4, #0x1000
+005002E0: E2855030  add        r5, r5, #0x30
+005002E4: E3A08005  mov        r8, #5
+005002E8: E5D51006  ldrb       r1, [r5, #6]
+005002EC: E35100FF  cmp        r1, #0xff
+005002F0: 0A00000C  beq        #0x500328
+005002F4: E3510006  cmp        r1, #6
+005002F8: 13510007  cmpne      r1, #7
+005002FC: E1A00004  mov        r0, r4
+00500300: 0A000003  beq        #0x500314
+00500304: E28DD004  add        sp, sp, #4
+00500308: ECBD8B02  vpop       {d8}
+0050030C: E8BD43F0  pop        {r4, r5, r6, r7, r8, sb, lr}
+00500310: EAFFFC50  b          #0x4ff458
+00500314: E320F000  nop        
+00500318: EB00085E  bl         #0x502498
+0050031C: E3500001  cmp        r0, #1
+00500320: 05C48004  strbeq     r8, [r4, #4]
+00500324: 0A0000FF  beq        #0x500728
+00500328: E59F03CC  ldr        r0, [pc, #0x3cc]
+0050032C: E7D00004  ldrb       r0, [r0, r4]
+00500330: E3500001  cmp        r0, #1
+00500334: 1A000005  bne        #0x500350
+00500338: E3A01000  mov        r1, #0
+0050033C: E1A00004  mov        r0, r4
+00500340: EB1191E1  bl         #0x964acc
+00500344: E3A01001  mov        r1, #1
+00500348: E1A00004  mov        r0, r4
+0050034C: EB1191DE  bl         #0x964acc
+00500350: ED9F8AEA  vldr       s16, [pc, #0x3a8]
+00500354: E2841B03  add        r1, r4, #0xc00
+00500358: E2811FFF  add        r1, r1, #0x3fc
+0050035C: EEB00A48  vmov.f32   s0, s16
+00500360: E1A00004  mov        r0, r4
+00500364: EB155AE3  bl         #0xa56ef8
+00500368: E59F1394  ldr        r1, [pc, #0x394]
+0050036C: E5940FFC  ldr        r0, [r4, #0xffc]
+00500370: E2849A01  add        sb, r4, #0x1000
+00500374: E2899F95  add        sb, sb, #0x254
+00500378: E1500001  cmp        r0, r1
+0050037C: C5C48004  strbgt     r8, [r4, #4]
+00500380: E5D40004  ldrb       r0, [r4, #4]
+00500384: E2848A01  add        r8, r4, #0x1000
+00500388: E3500005  cmp        r0, #5
+0050038C: 379FF100  ldrlo      pc, [pc, r0, lsl #2]
+00500390: EA000023  b          #0x500424
+
+=== uShellPlw04_000 Hit Counter (SH_HITS=+0x1258 u8) (0x004FF620 .. 0x004FF658) ===
+# Verifies SH_HITS at +0x1258 is u8 (ldrb/strb) on 3DS (vs u16 +0x15D8 on Switch)
+004FF620: E2840A01  add        r0, r4, #0x1000
+004FF624: E1A02402  lsl        r2, r2, #8
+004FF628: E0811C22  add        r1, r1, r2, lsr #24
+004FF62C: E5C41006  strb       r1, [r4, #6]
+004FF630: E5D01258  ldrb       r1, [r0, #0x258]
+004FF634: E2811001  add        r1, r1, #1
+004FF638: E20110FF  and        r1, r1, #0xff
+004FF63C: E1510007  cmp        r1, r7
+004FF640: BD9F0A80  vldrlt     s0, [pc, #0x200]
+004FF644: E5C01258  strb       r1, [r0, #0x258]
+004FF648: AA000000  bge        #0x4ff650
+004FF64C: ED800A95  vstr       s0, [r0, #0x254]
+004FF650: E3A01000  mov        r1, #0
+004FF654: E1A00004  mov        r0, r4
+
+=== Shell Age Propagation (SH_AGE=+0xFFC -> SH_AGE_WAS=+0x1000) (0x00965530 .. 0x00965564) ===
+# Verifies +0xFFC copied to +0x1000 prior to step addition
+00965530: EAE1FBC0  b          #0x1e4438
+00965534: E92D4010  push       {r4, lr}
+00965538: E1A04000  mov        r4, r0
+0096553C: E1A00000  mov        r0, r0
+00965540: E5941FFC  ldr        r1, [r4, #0xffc]
+00965544: E3A00A01  mov        r0, #0x1000
+00965548: E7801004  str        r1, [r0, r4]
+0096554C: E1A00004  mov        r0, r4
+00965550: EB062064  bl         #0xaed6e8
+00965554: E3500000  cmp        r0, #0
+00965558: 1A000004  bne        #0x965570
+0096555C: E5940000  ldr        r0, [r4]
+00965560: E5901040  ldr        r1, [r0, #0x40]
+
+=== uShellPlw10_000::update Entry (0x0050A92C .. 0x0050A980) ===
+# Entry words: E92D41F0 / E1A04000; bow arrow update
+0050A92C: E92D41F0  push       {r4, r5, r6, r7, r8, lr}
+0050A930: E1A04000  mov        r4, r0
+0050A934: ED2D8B02  vpush      {d8}
+0050A938: E24DD010  sub        sp, sp, #0x10
+0050A93C: EB116AFC  bl         #0x965534
+0050A940: E5945FF0  ldr        r5, [r4, #0xff0]
+0050A944: E1A00004  mov        r0, r4
+0050A948: EB178B66  bl         #0xaed6e8
+0050A94C: E5D50010  ldrb       r0, [r5, #0x10]
+0050A950: E2848A01  add        r8, r4, #0x1000
+0050A954: E2888030  add        r8, r8, #0x30
+0050A958: E3500005  cmp        r0, #5
+0050A95C: 1A000002  bne        #0x50a96c
+0050A960: E3A01000  mov        r1, #0
+0050A964: E1A00004  mov        r0, r4
+0050A968: EBFFFA1F  bl         #0x5091ec
+0050A96C: E5D81006  ldrb       r1, [r8, #6]
+0050A970: E35100FF  cmp        r1, #0xff
+0050A974: 0A00000C  beq        #0x50a9ac
+0050A978: E3510006  cmp        r1, #6
+0050A97C: 13510007  cmpne      r1, #7
+
+=== uShellPlw10_000 Slow Timer (AR_SLOW=+0x1264) (0x0050AC38 .. 0x0050AC70) ===
+# Verifies AR_SLOW at +0x1264
+0050AC38: E1500001  cmp        r0, r1
+0050AC3C: DA00000C  ble        #0x50ac74
+0050AC40: E3A01007  mov        r1, #7
+0050AC44: E1A00004  mov        r0, r4
+0050AC48: EB178B9D  bl         #0xaedac4
+0050AC4C: ED850A99  vstr       s0, [r5, #0x264]
+0050AC50: E5D80010  ldrb       r0, [r8, #0x10]
+0050AC54: E3500002  cmp        r0, #2
+0050AC58: 1A000005  bne        #0x50ac74
+0050AC5C: E3A01003  mov        r1, #3
+0050AC60: E1A00004  mov        r0, r4
+0050AC64: EB178B96  bl         #0xaedac4
+0050AC68: EDD50A99  vldr       s1, [r5, #0x264]
+0050AC6C: EE801A80  vdiv.f32   s2, s1, s0
+
+=== uShellPlw10_000 Velocity Slowdown (AR_VEL=+0xCB8 * 0.7f) (0x0050B268 .. 0x0050B2BC) ===
+# Verifies AR_VEL f32[3] at +0xCB8..+0xCC0 scaled by 0.7f
+0050B268: E080000B  add        r0, r0, fp
+0050B26C: E59D2000  ldr        r2, [sp]
+0050B270: E6BF1070  sxth       r1, r0
+0050B274: E1A00007  mov        r0, r7
+0050B278: EB1242B0  bl         #0x99bd40
+0050B27C: E28610BC  add        r1, r6, #0xbc
+0050B280: EDD61A2E  vldr       s3, [r6, #0xb8]
+0050B284: ED9F0A15  vldr       s0, [pc, #0x54]
+0050B288: E1A00004  mov        r0, r4
+0050B28C: ECD10A02  vldmia     r1, {s1, s2}
+0050B290: EE611A80  vmul.f32   s3, s3, s0
+0050B294: EE600A80  vmul.f32   s1, s1, s0
+0050B298: EE210A00  vmul.f32   s0, s2, s0
+0050B29C: EDC61A2E  vstr       s3, [r6, #0xb8]
+0050B2A0: EDC60A2F  vstr       s1, [r6, #0xbc]
+0050B2A4: ED860A30  vstr       s0, [r6, #0xc0]
+0050B2A8: EBFFF6A7  bl         #0x508d4c
+0050B2AC: ED960A2E  vldr       s0, [r6, #0xb8]
+0050B2B0: E3A01004  mov        r1, #4
+0050B2B4: E1A00004  mov        r0, r4
+0050B2B8: EE600A00  vmul.f32   s1, s0, s0

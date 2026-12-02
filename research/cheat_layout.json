@@ -1,0 +1,24 @@
+{
+  "platform": "MHXX 3DS 1.4.0",
+  "code_sha256": "6f66928e0deecdcd20c3b0e67c614e6313dfe92c8dc0b9ba2d7a906d1efe4fe8",
+  "text_cave_start": "00BF2500",
+  "text_cave_end_exclusive": "00BF3000",
+  "regions": [
+    {"owner": "monster_hp_1", "start": "00BF2500", "end_exclusive": "00BF2540"},
+    {"owner": "monster_hp_2", "start": "00BF2540", "end_exclusive": "00BF2580"},
+    {"owner": "fps_diagnostic", "start": "00BF2580", "end_exclusive": "00BF25B0"},
+    {"owner": "hyper_legacy", "start": "00BF2600", "end_exclusive": "00BF2B00", "mode": "hyper"},
+    {"owner": "hyper_universal_core", "start": "00BF2600", "end_exclusive": "00BF2800", "mode": "hyper"},
+    {"owner": "hyper_universal_table_1", "start": "00BF2800", "end_exclusive": "00BF2C00", "mode": "hyper"},
+    {"owner": "hyper_universal_table_2", "start": "00BF2C00", "end_exclusive": "00BF2FF0", "mode": "hyper"},
+    {"owner": "size_scratch", "start": "00BF2FF0", "end_exclusive": "00BF2FF8"}
+  ],
+  "mutually_exclusive_modes": [
+    [["hyper_legacy"], ["hyper_universal_core", "hyper_universal_table_1", "hyper_universal_table_2"]]
+  ],
+  "notes": [
+    "Legacy Hyper and universal Hyper share code addresses and must not be installed together.",
+    "Unpublished frame pipeline experiments using BF2500 require all delivered cave-using cheats to be disabled and restored.",
+    "FPS pacing and Moon jump do not allocate executable caves."
+  ]
+}

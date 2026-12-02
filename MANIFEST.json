@@ -1,0 +1,167 @@
+{
+  "project": "mhxx-3ds-60fps-fixes",
+  "citra_base_branch": "2104",
+  "citra_base_commit": "70403123c78d42008fb00c5f134192062559f9b1",
+  "mhxx_target_title_id": "0004000000197100",
+  "mhxx_code_bin_sha256": "6f66928e0deecdcd20c3b0e67c614e6313dfe92c8dc0b9ba2d7a906d1efe4fe8",
+  "docs": [
+    {
+      "path": "README.md",
+      "size": 7969,
+      "sha256": "a9bd1b62a950e0dd87943933611088d8b2385714391e2b238ecc6ccbd59b67e2"
+    },
+    {
+      "path": "mhxx_60fps_technical_guide.md",
+      "size": 37354,
+      "sha256": "251898d7e9caad281cc7a71d43f570ca17c9ea897a25acd56de0a333b508eae7"
+    }
+  ],
+  "plugins_3gx": [
+    {
+      "path": "3gx/build_info.json",
+      "size": 1296,
+      "sha256": "a8c51158cb4192d1f1d8ffdfd29e8c5852dfd0c2d4793e8bae1b7bff814001bc"
+    },
+    {
+      "path": "3gx/mhxx_60fps_allinone_lcd5983.3gx",
+      "size": 3748,
+      "sha256": "1df31b5e31e10eaadc3fc481ac633d2ee80e2664673ccc7cd202c4e4ae99187e"
+    },
+    {
+      "path": "3gx/mhxx_60fps_fix.3gx",
+      "size": 3616,
+      "sha256": "1f74c4a7e0031d39ed7fafaf6bd42ce0b6553881a804cc9a57134f524c5359a8"
+    }
+  ],
+  "scripts": [
+    {
+      "path": "scripts/build_mhxx_60fps_3gx.py",
+      "size": 45226,
+      "sha256": "d85da666efccfbb32087405b36f1f715a97ba1dd0ce5d8d9cedb1b948763d957"
+    },
+    {
+      "path": "scripts/verify_mhxx_60fps_3gx.py",
+      "size": 23284,
+      "sha256": "a803c8cdd4401b248d08c64dc10fa3050cb5d482b8dce0a026a7d4d3f827d954"
+    }
+  ],
+  "patches": [
+    {
+      "path": "patches/citra_2104_3gx_svc_a0_6arg.patch",
+      "size": 3533,
+      "sha256": "957e9292580c1f0c31f8c5bb9686aa2d64c83f1e2714ea2443921d94419b63a4"
+    },
+    {
+      "path": "patches/citra_2104_mhxx_60fps_core_only.patch",
+      "size": 62683,
+      "sha256": "5a721833f5127f4c4e507635bb4eb6af8c475fd393cd9f20cc868a07413f86a6"
+    },
+    {
+      "path": "patches/citra_2104_mhxx_60fps_full.patch",
+      "size": 66216,
+      "sha256": "5b87affa7c3c70193ec692ceaaaf5b550b15465b8a47641e795588513523cf98"
+    }
+  ],
+  "portable_sources": [
+    {
+      "path": "src/mhxx_fps_fixes.cpp",
+      "size": 24562,
+      "sha256": "61aa4443dd4a690bc50222c1147889cb055ffe581c61ef0f091d7298d40b9d46"
+    },
+    {
+      "path": "src/mhxx_fps_fixes.h",
+      "size": 8710,
+      "sha256": "78317d40b09f49946bd965860b67ace5998b5d8bd812d12dc7809485dd547d27"
+    },
+    {
+      "path": "src/test_mhxx_fps_fixes.cpp",
+      "size": 16597,
+      "sha256": "d619d8a4e22af86795cf176856bd2226fb9bc75ef6700f82ab8061ebc8554008"
+    }
+  ],
+  "cheats": [
+    {
+      "path": "cheats/mhxx_60fps_cheats.txt",
+      "size": 1140,
+      "sha256": "966f5e9be18ab65bb15f120ae7a932e1d3ce692a30c9c04d9b7b1eba92e8d92f"
+    },
+    {
+      "path": "cheats/native_60fps_reference.txt",
+      "size": 685,
+      "sha256": "b8fe627ba3bfc64156e24ecb48de5e568d5cfba4918caf8e1f5346d046570308"
+    }
+  ],
+  "research": [
+    {
+      "path": "research/cheat_layout.json",
+      "size": 1409,
+      "sha256": "69392f1b026b03cf22cd3a045563ab013200ed2984630ec2500d01b8b75b6376"
+    },
+    {
+      "path": "research/mhxx_60fps_atk_shell_disasm.txt",
+      "size": 12757,
+      "sha256": "e9b4a515073b11a32ab76988884ee5487d7413f9dc77b3d6a1cc259003d52bd2"
+    },
+    {
+      "path": "research/mhxx_60fps_fixes_symbols.json",
+      "size": 4328,
+      "sha256": "cb835b38fb9a38fa4fe29f7398ef5d893e6ed769c943baca0f8b862d569f60fb"
+    }
+  ],
+  "reports": [
+    {
+      "path": "reports/mhxx_60fps_3gx_validation.json",
+      "size": 782,
+      "sha256": "53d6bfc8038a24c1c430ccedf1d3a5db0a9cae10fee71180feb6d1dd9d345a17"
+    },
+    {
+      "path": "reports/mhxx_60fps_fixes_test_report.txt",
+      "size": 16126,
+      "sha256": "748d71c074f175089ef364f3bb92617fa7c8289232adc9a8ba61962a8ed5aead"
+    }
+  ],
+  "reference": [
+    {
+      "path": "reference/citra/plugin_3gx_bootloader.h",
+      "size": 6259,
+      "sha256": "872d161e45c0dca5fe33557497de3996d684b59f058875f946f252e3fea83a97"
+    },
+    {
+      "path": "reference/mhgurecomp/atkstep.c",
+      "size": 7834,
+      "sha256": "213b23e8e6da9b7558089db162f436baef677996f57aa0640d225ac283c71cff"
+    },
+    {
+      "path": "reference/mhgurecomp/LICENSE",
+      "size": 1061,
+      "sha256": "2406e3c1eb097fae75b2bf8aa408604181720b3bed452c5d34abccfdf0fe3add"
+    },
+    {
+      "path": "reference/mhgurecomp/shellstep.c",
+      "size": 16214,
+      "sha256": "9e9e550d85cf97f085010ec5098d788091c143cb7c7ea2b55f78691cde926d11"
+    },
+    {
+      "path": "reference/mhgurecomp/windows.c",
+      "size": 15338,
+      "sha256": "90955ce1283c6dc17e885b445dd8891fe186baa6305928fc05f2f3ca140a3fb4"
+    }
+  ],
+  "binaries_gitignored": [
+    {
+      "path": "bin/citra-qt.exe",
+      "size": 26550272,
+      "sha256": "c94309527cf1a1a868c197a0f744ea923789ae0b507725301cb1b8e0d492366d"
+    },
+    {
+      "path": "bin/citra.exe",
+      "size": 22300672,
+      "sha256": "48c66cca95917ccae84af7d916301caa8cfb0f585e1555651b94c94f60d84eab"
+    },
+    {
+      "path": "bin/tests.exe",
+      "size": 22070272,
+      "sha256": "574b392e949173335eb0777c09baae5b62a13367803ac0cd27df289185847768"
+    }
+  ]
+}

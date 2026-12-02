@@ -1,0 +1,77 @@
+diff --git a/src/core/hle/kernel/svc.cpp b/src/core/hle/kernel/svc.cpp
+index 4cc2c0ad0..33d050914 100644
+--- a/src/core/hle/kernel/svc.cpp
++++ b/src/core/hle/kernel/svc.cpp
+@@ -1905,11 +1905,13 @@ Result SVC::GetProcessList(s32* process_count, VAddr out_process_array,
+ }
+ 
+ Result SVC::InvalidateInstructionCacheRange(u32 addr, u32 size) {
++    system.GetMhxxFpsFixes().CheckGuestCodeModified(memory);
+     system.GetRunningCore().InvalidateCacheRange(addr, size);
+     return ResultSuccess;
+ }
+ 
+ Result SVC::InvalidateEntireInstructionCache() {
++    system.GetMhxxFpsFixes().CheckGuestCodeModified(memory);
+     system.GetRunningCore().ClearInstructionCache();
+     return ResultSuccess;
+ }
+@@ -1927,6 +1929,14 @@ u32 SVC::ConvertVaToPa(u32 addr) {
+ 
+ Result SVC::MapProcessMemoryEx(Handle dst_process_handle, u32 dst_address,
+                                Handle src_process_handle, u32 src_address, u32 size) {
++    // Support Luma3DS 6-argument extended ABI (used by newer CTRPF / 3GX plugins):
++    // r0 = ~0xD (0xFFFFFFF2), r5 = MapExFlags (bit 0 = MAPEXFLAGS_PRIVATE), r6 = dst_process_handle
++    u32 flags = 0;
++    if (dst_process_handle == 0xFFFFFFF2u) {
++        flags = GetReg(5);
++        dst_process_handle = GetReg(6);
++    }
++
+     std::shared_ptr<Process> dst_process =
+         kernel.GetCurrentProcess()->handle_table.Get<Process>(dst_process_handle);
+     std::shared_ptr<Process> src_process =
+@@ -1938,21 +1948,25 @@ Result SVC::MapProcessMemoryEx(Handle dst_process_handle, u32 dst_address,
+         size = (size & ~0xFFF) + Memory::CITRA_PAGE_SIZE;
+     }
+ 
+-    // Only linear memory supported
++    // Only linear/private backing memory supported
+     auto vma = src_process->vm_manager.FindVMA(src_address);
+     R_UNLESS(vma != src_process->vm_manager.vma_map.end() &&
+                  vma->second.type == VMAType::BackingMemory &&
+-                 vma->second.meminfo_state == MemoryState::Continuous,
++                 (vma->second.meminfo_state == MemoryState::Continuous ||
++                  vma->second.meminfo_state == MemoryState::Private),
+              ResultInvalidAddress);
+ 
+     const u32 offset = src_address - vma->second.base;
+     R_UNLESS(offset + size <= vma->second.size, ResultInvalidAddress);
+ 
++    const Kernel::MemoryState map_state =
++        (flags & 1u) != 0u ? Kernel::MemoryState::Private : Kernel::MemoryState::Continuous;
++
+     auto vma_res = dst_process->vm_manager.MapBackingMemory(
+         dst_address,
+         memory.GetFCRAMRef(vma->second.backing_memory.GetPtr() + offset -
+                            kernel.memory.GetFCRAMPointer(0)),
+-        size, Kernel::MemoryState::Continuous);
++        size, map_state);
+ 
+     if (!vma_res.Succeeded()) {
+         return ResultInvalidAddressState;
+@@ -1971,11 +1985,12 @@ Result SVC::UnmapProcessMemoryEx(Handle process, u32 dst_address, u32 size) {
+         size = (size & ~0xFFF) + Memory::CITRA_PAGE_SIZE;
+     }
+ 
+-    // Only linear memory supported
++    // Only linear/private backing memory supported
+     auto vma = dst_process->vm_manager.FindVMA(dst_address);
+     R_UNLESS(vma != dst_process->vm_manager.vma_map.end() &&
+                  vma->second.type == VMAType::BackingMemory &&
+-                 vma->second.meminfo_state == MemoryState::Continuous,
++                 (vma->second.meminfo_state == MemoryState::Continuous ||
++                  vma->second.meminfo_state == MemoryState::Private),
+              ResultInvalidAddress);
+ 
+     dst_process->vm_manager.UnmapRange(dst_address, size);

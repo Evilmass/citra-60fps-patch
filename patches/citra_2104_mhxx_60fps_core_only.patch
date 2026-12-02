@@ -1,0 +1,1688 @@
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index cf29c05a8..08f5ef1ca 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -182,6 +182,8 @@ add_library(citra_core STATIC
+     hle/kernel/vm_manager.h
+     hle/kernel/wait_object.cpp
+     hle/kernel/wait_object.h
++    hle/mhxx_fps_fixes.cpp
++    hle/mhxx_fps_fixes.h
+     hle/mii.h
+     hle/mii.cpp
+     hle/result.h
+@@ -480,6 +482,10 @@ target_link_libraries(citra_core PUBLIC citra_common PRIVATE audio_core network
+ target_link_libraries(citra_core PRIVATE Boost::boost Boost::serialization Boost::iostreams httplib)
+ target_link_libraries(citra_core PUBLIC dds-ktx PRIVATE cryptopp fmt lodepng open_source_archives)
+ 
++if (WIN32)
++    target_link_libraries(citra_core PRIVATE winmm)
++endif()
++
+ if (ENABLE_WEB_SERVICE)
+     target_link_libraries(citra_core PRIVATE web_service)
+ endif()
+diff --git a/src/core/arm/dynarmic/arm_dynarmic.cpp b/src/core/arm/dynarmic/arm_dynarmic.cpp
+index dbf6ea71c..ff65c55dd 100644
+--- a/src/core/arm/dynarmic/arm_dynarmic.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic.cpp
+@@ -25,6 +25,13 @@ public:
+         : parent(parent), svc_context(parent.system), memory(parent.memory) {}
+     ~DynarmicUserCallbacks() = default;
+ 
++    std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override {
++        if (const auto hooked = parent.system.GetMhxxFpsFixes().ReadCode(vaddr)) {
++            return hooked;
++        }
++        return MemoryRead32(vaddr);
++    }
++
+     std::uint8_t MemoryRead8(VAddr vaddr) override {
+         return memory.Read8(vaddr);
+     }
+@@ -71,6 +78,9 @@ public:
+     }
+ 
+     void CallSVC(std::uint32_t swi) override {
++        if (parent.system.GetMhxxFpsFixes().HandleSvc(swi, parent, memory)) {
++            return;
++        }
+         svc_context.CallSVC(swi);
+     }
+ 
+diff --git a/src/core/arm/dyncom/arm_dyncom_interpreter.cpp b/src/core/arm/dyncom/arm_dyncom_interpreter.cpp
+index 2d333cdaf..79d38eba6 100644
+--- a/src/core/arm/dyncom/arm_dyncom_interpreter.cpp
++++ b/src/core/arm/dyncom/arm_dyncom_interpreter.cpp
+@@ -810,7 +810,9 @@ MICROPROFILE_DEFINE(DynCom_Decode, "DynCom", "Decode", MP_RGB(255, 64, 64));
+ static unsigned int InterpreterTranslateInstruction(const ARMul_State* cpu, const u32 phys_addr,
+                                                     ARM_INST_PTR& inst_base) {
+     u32 inst_size = 4;
+-    u32 inst = cpu->memory.Read32(phys_addr & 0xFFFFFFFC);
++    const u32 aligned_addr = phys_addr & 0xFFFFFFFC;
++    const auto hooked_inst = cpu->system.GetMhxxFpsFixes().ReadCode(aligned_addr);
++    u32 inst = hooked_inst.has_value() ? *hooked_inst : cpu->memory.Read32(aligned_addr);
+ 
+     // If we are in Thumb mode, we'll translate one Thumb instruction to the corresponding ARM
+     // instruction
+@@ -3869,7 +3871,15 @@ SWI_INST : {
+         cpu->NumInstrsToExecute =
+             num_instrs >= cpu->NumInstrsToExecute ? 0 : cpu->NumInstrsToExecute - num_instrs;
+         num_instrs = 0;
+-        Kernel::SVCContext{cpu->system}.CallSVC(inst_cream->num & 0xFFFF);
++        const u32 swi = inst_cream->num & 0xFFFF;
++        if (cpu->system.GetMhxxFpsFixes().HandleSvc(swi, cpu->system.GetRunningCore(),
++                                                    cpu->memory)) {
++            cpu->TFlag = (cpu->Cpsr >> 5) & 1;
++            cpu->UnsetExclusiveMemoryAddress();
++            INC_PC(sizeof(swi_inst));
++            goto DISPATCH;
++        }
++        Kernel::SVCContext{cpu->system}.CallSVC(swi);
+         // The kernel would call ERET to get here, which clears exclusive memory state.
+         cpu->UnsetExclusiveMemoryAddress();
+     }
+diff --git a/src/core/core.cpp b/src/core/core.cpp
+index 2a5194cb8..65a79f8a5 100644
+--- a/src/core/core.cpp
++++ b/src/core/core.cpp
+@@ -335,6 +335,13 @@ System::ResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::st
+                   static_cast<u32>(load_result));
+     }
+ 
++    mhxx_fps_fixes.OnGameLoaded(title_id, *memory);
++    if (mhxx_fps_fixes.IsActive()) {
++        for (const auto& cpu : cpu_cores) {
++            cpu->ClearInstructionCache();
++        }
++    }
++
+     cheat_engine.LoadCheatFile(title_id);
+     cheat_engine.Connect();
+ 
+@@ -581,6 +588,7 @@ void System::Shutdown(bool is_deserializing) {
+ 
+     // Shutdown emulation session
+     is_powered_on = false;
++    mhxx_fps_fixes.Reset();
+ 
+     gpu.reset();
+     if (!is_deserializing) {
+@@ -747,6 +755,11 @@ void System::serialize(Archive& ar, const unsigned int file_version) {
+         memory->SetDSP(*dsp_core);
+         cheat_engine.Connect();
+ 
++        mhxx_fps_fixes.OnGameLoaded(title_id, *memory);
++        for (const auto& cpu : cpu_cores) {
++            cpu->ClearInstructionCache();
++        }
++
+         if (Settings::values.custom_textures) {
+             custom_tex_manager->FindCustomTextures();
+         }
+diff --git a/src/core/core.h b/src/core/core.h
+index 9f7430b72..bcb2880c2 100644
+--- a/src/core/core.h
++++ b/src/core/core.h
+@@ -13,6 +13,7 @@
+ #include "common/common_types.h"
+ #include "core/arm/arm_interface.h"
+ #include "core/cheats/cheats.h"
++#include "core/hle/mhxx_fps_fixes.h"
+ #include "core/hle/service/apt/applet_manager.h"
+ #include "core/hle/service/plgldr/plgldr.h"
+ #include "core/movie.h"
+@@ -268,6 +269,16 @@ public:
+     /// Gets a const reference to the cheat engine
+     [[nodiscard]] const Cheats::CheatEngine& CheatEngine() const;
+ 
++    /// Gets a reference to MHXX high-FPS gameplay fidelity hooks
++    [[nodiscard]] MhxxFpsFixes& GetMhxxFpsFixes() {
++        return mhxx_fps_fixes;
++    }
++
++    /// Gets a const reference to MHXX high-FPS gameplay fidelity hooks
++    [[nodiscard]] const MhxxFpsFixes& GetMhxxFpsFixes() const {
++        return mhxx_fps_fixes;
++    }
++
+     /// Gets a reference to the custom texture cache system
+     [[nodiscard]] VideoCore::CustomTexManager& CustomTexManager();
+ 
+@@ -403,6 +414,9 @@ private:
+     /// Cheats manager
+     Cheats::CheatEngine cheat_engine;
+ 
++    /// MHXX 60fps gameplay fidelity hooks
++    MhxxFpsFixes mhxx_fps_fixes;
++
+     /// Video dumper backend
+     std::shared_ptr<VideoDumper::Backend> video_dumper;
+ 
+diff --git a/src/core/core_timing.h b/src/core/core_timing.h
+index e8bded04f..cc0a92092 100644
+--- a/src/core/core_timing.h
++++ b/src/core/core_timing.h
+@@ -38,8 +38,8 @@ constexpr u64 BASE_CLOCK_RATE_ARM11 = 268111856;
+ constexpr u64 MAX_VALUE_TO_MULTIPLY = std::numeric_limits<s64>::max() / BASE_CLOCK_RATE_ARM11;
+ 
+ /// Refresh rate defined by ratio of ARM11 frequency to ARM11 ticks per frame
+-/// (268,111,856) / (4,481,136) = 59.83122493939037Hz
+-constexpr double SCREEN_REFRESH_RATE = BASE_CLOCK_RATE_ARM11 / static_cast<double>(4481136ull);
++/// (268,111,856) / (4,468,531) = 59.99999910485123Hz (matches 60.0 FPS pacing without ~6s beat)
++constexpr double SCREEN_REFRESH_RATE = BASE_CLOCK_RATE_ARM11 / static_cast<double>(4468531ull);
+ 
+ constexpr s64 msToCycles(int ms) {
+     // since ms is int there is no way to overflow
+diff --git a/src/core/hle/mhxx_fps_fixes.cpp b/src/core/hle/mhxx_fps_fixes.cpp
+new file mode 100644
+index 000000000..7a5c6cf0a
+--- /dev/null
++++ b/src/core/hle/mhxx_fps_fixes.cpp
+@@ -0,0 +1,740 @@
++// Copyright 2026 Citra Emulator Project
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include "common/logging/log.h"
++#include "core/arm/arm_interface.h"
++#include "core/hle/mhxx_fps_fixes.h"
++#include "core/memory.h"
++
++namespace Core {
++
++namespace {
++
++constexpr u8 KIND_HUNTER = 1;
++constexpr u8 KIND_MONSTER = 2;
++constexpr float SWITCH_STEP = 2.0f;
++// Guard against tiny floating-point jitter below 2.0f at native 30 FPS.
++constexpr float HIGH_FPS_MAX_STEP = 1.99f;
++constexpr float STOP_FRAMES = 2.0f;
++constexpr float HIT_FLIGHT = 4.0f;
++constexpr float EPS = 0.001f;
++constexpr u32 CPSR_THUMB_BIT = 1u << 5;
++
++bool IsEnvEnabled(const char* name) {
++    const char* value = std::getenv(name);
++    return value != nullptr && value[0] == '1' && value[1] == '\0';
++}
++
++class CitraMemoryView final : public MhxxFpsFixes::MemoryView {
++public:
++    explicit CitraMemoryView(Memory::MemorySystem& memory_) : memory(memory_) {}
++
++    bool IsReadable(VAddr addr) const override {
++        return memory.GetPointer(addr) != nullptr;
++    }
++
++    u8 Read8(VAddr addr) override {
++        return memory.Read8(addr);
++    }
++
++    u32 Read32(VAddr addr) override {
++        return memory.Read32(addr);
++    }
++
++    void Write32(VAddr addr, u32 value) override {
++        memory.Write32(addr, value);
++    }
++
++private:
++    Memory::MemorySystem& memory;
++};
++
++} // namespace
++
++MhxxFpsFixes::MhxxFpsFixes() {
++    atkstep_enabled = !IsEnvEnabled("CITRA_NO_MHXX_ATKSTEP");
++    shellstep_enabled = !IsEnvEnabled("CITRA_NO_MHXX_SHELLSTEP");
++}
++
++void MhxxFpsFixes::ClearState() {
++    seen_atk.fill({});
++    seen_atk_next = 0;
++    held_shells.fill({});
++    last_shells.fill({});
++    arrows.fill({});
++    arrow_factor = 1.0f;
++    pending_atk.clear();
++    pending_w04.clear();
++    pending_w10.clear();
++}
++
++void MhxxFpsFixes::Reset() {
++    active = false;
++    ClearState();
++}
++
++void MhxxFpsFixes::OnGameLoaded(u64 title_id, Memory::MemorySystem& memory) {
++    CitraMemoryView view{memory};
++    OnGameLoaded(title_id, view);
++}
++
++void MhxxFpsFixes::OnGameLoaded(u64 title_id, MemoryView& memory) {
++    Reset();
++
++    if (title_id != MHXX_JP_TITLE_ID) {
++        return;
++    }
++
++    if (!atkstep_enabled && !shellstep_enabled) {
++        LOG_INFO(Core, "MHXX 60fps gameplay fixes disabled via environment variables");
++        return;
++    }
++
++    const bool readable = memory.IsReadable(FN_ATK_UPDATE) &&
++                          memory.IsReadable(FN_ATK_UPDATE + 4u) &&
++                          memory.IsReadable(FN_W04_UPDATE) &&
++                          memory.IsReadable(FN_W04_UPDATE + 4u) &&
++                          memory.IsReadable(FN_W10_UPDATE) &&
++                          memory.IsReadable(FN_W10_UPDATE + 4u);
++    if (!readable) {
++        LOG_WARNING(Core, "MHXX detected (title {:016X}), but code addresses are not mapped",
++                    title_id);
++        return;
++    }
++
++    const u32 atk0 = memory.Read32(FN_ATK_UPDATE);
++    const u32 atk1 = memory.Read32(FN_ATK_UPDATE + 4u);
++    const u32 w04_0 = memory.Read32(FN_W04_UPDATE);
++    const u32 w04_1 = memory.Read32(FN_W04_UPDATE + 4u);
++    const u32 w10_0 = memory.Read32(FN_W10_UPDATE);
++    const u32 w10_1 = memory.Read32(FN_W10_UPDATE + 4u);
++
++    const bool signature_ok = atk0 == ORIG_ATK_WORD0 && atk1 == ORIG_ATK_WORD1 &&
++                              w04_0 == ORIG_W04_WORD0 && w04_1 == ORIG_W04_WORD1 &&
++                              w10_0 == ORIG_W10_WORD0 && w10_1 == ORIG_W10_WORD1;
++    if (!signature_ok) {
++        LOG_WARNING(Core,
++                    "MHXX title {:016X} code signature mismatch (expected JP v1.4.0); "
++                    "60fps gameplay fixes inactive "
++                    "[atk={:08X}/{:08X} w04={:08X}/{:08X} w10={:08X}/{:08X}]",
++                    title_id, atk0, atk1, w04_0, w04_1, w10_0, w10_1);
++        return;
++    }
++
++    active = true;
++    LOG_INFO(Core, "MHXX JP v1.4.0 60fps gameplay fixes activated (atkstep={}, shellstep={})",
++             atkstep_enabled, shellstep_enabled);
++}
++
++void MhxxFpsFixes::CheckGuestCodeModified(Memory::MemorySystem& memory) {
++    if (!active) {
++        return;
++    }
++    CitraMemoryView view{memory};
++    CheckGuestCodeModified(view);
++}
++
++void MhxxFpsFixes::CheckGuestCodeModified(MemoryView& memory) {
++    if (!active) {
++        return;
++    }
++    const bool intact = memory.IsReadable(FN_ATK_UPDATE) &&
++                        memory.IsReadable(FN_ATK_UPDATE + 4u) &&
++                        memory.IsReadable(FN_W04_UPDATE) &&
++                        memory.IsReadable(FN_W04_UPDATE + 4u) &&
++                        memory.IsReadable(FN_W10_UPDATE) &&
++                        memory.IsReadable(FN_W10_UPDATE + 4u) &&
++                        memory.Read32(FN_ATK_UPDATE) == ORIG_ATK_WORD0 &&
++                        memory.Read32(FN_ATK_UPDATE + 4u) == ORIG_ATK_WORD1 &&
++                        memory.Read32(FN_W04_UPDATE) == ORIG_W04_WORD0 &&
++                        memory.Read32(FN_W04_UPDATE + 4u) == ORIG_W04_WORD1 &&
++                        memory.Read32(FN_W10_UPDATE) == ORIG_W10_WORD0 &&
++                        memory.Read32(FN_W10_UPDATE + 4u) == ORIG_W10_WORD1;
++    if (!intact) {
++        LOG_INFO(Core,
++                 "MHXX built-in 60fps hooks deactivated: guest code modified at hook entry "
++                 "(yielding to 3GX plugin or external patch)");
++        Reset();
++    }
++}
++
++std::optional<u32> MhxxFpsFixes::ReadCode(VAddr vaddr) const {
++    if (!active) {
++        return std::nullopt;
++    }
++
++    static constexpr u32 BR_ATK = MakeArmBranch(TRAMP_ATK_BR, FN_ATK_UPDATE + 4u);
++    static constexpr u32 BR_W04 = MakeArmBranch(TRAMP_W04_BR, FN_W04_UPDATE + 4u);
++    static constexpr u32 BR_W10 = MakeArmBranch(TRAMP_W10_BR, FN_W10_UPDATE + 4u);
++    static_assert(BR_ATK == 0xEA22AFF5u);
++    static_assert(BR_W04 == 0xEA104096u);
++    static_assert(BR_W10 == 0xEA106A41u);
++
++    if (vaddr == FN_ATK_UPDATE) {
++        if (atkstep_enabled) {
++            return MakeArmSvc(SVC_ATK_ENTER);
++        }
++        return std::nullopt;
++    }
++    if (vaddr == FN_W04_UPDATE) {
++        if (shellstep_enabled) {
++            return MakeArmSvc(SVC_W04_ENTER);
++        }
++        return std::nullopt;
++    }
++    if (vaddr == FN_W10_UPDATE) {
++        if (shellstep_enabled) {
++            return MakeArmSvc(SVC_W10_ENTER);
++        }
++        return std::nullopt;
++    }
++
++    if (vaddr < TRAMP_BASE || vaddr >= TRAMP_END) {
++        return std::nullopt;
++    }
++
++    switch (vaddr) {
++    case TRAMP_ATK_EXEC:
++        return ORIG_ATK_WORD0;
++    case TRAMP_ATK_BR:
++        return BR_ATK;
++    case TRAMP_ATK_RET:
++        return MakeArmSvc(SVC_ATK_EXIT);
++    case TRAMP_W04_EXEC:
++        return ORIG_W04_WORD0;
++    case TRAMP_W04_BR:
++        return BR_W04;
++    case TRAMP_W04_RET:
++        return MakeArmSvc(SVC_W04_EXIT);
++    case TRAMP_W10_EXEC:
++        return ORIG_W10_WORD0;
++    case TRAMP_W10_BR:
++        return BR_W10;
++    case TRAMP_W10_RET:
++        return MakeArmSvc(SVC_W10_EXIT);
++    default:
++        return std::nullopt;
++    }
++}
++
++float MhxxFpsFixes::ReadF32(MemoryView& mem, VAddr addr) {
++    const u32 bits = mem.Read32(addr);
++    float value = 0.0f;
++    std::memcpy(&value, &bits, sizeof(value));
++    return value;
++}
++
++void MhxxFpsFixes::WriteF32(MemoryView& mem, VAddr addr, float value) {
++    u32 bits = 0;
++    std::memcpy(&bits, &value, sizeof(bits));
++    mem.Write32(addr, bits);
++}
++
++int MhxxFpsFixes::HeldSlot(u32 shell) const {
++    for (int i = 0; i < MAX_HELD; ++i) {
++        if (held_shells[i].shell == shell) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++int MhxxFpsFixes::LastSlot(u32 shell) const {
++    for (int i = 0; i < MAX_HELD; ++i) {
++        if (last_shells[i].shell == shell) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++int MhxxFpsFixes::ArrowSlot(u32 shell) const {
++    for (int i = 0; i < MAX_HELD; ++i) {
++        if (arrows[i].shell == shell) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++bool MhxxFpsFixes::ApplyAtkPre(u32 at, MemoryView& mem, int& out_slot) {
++    out_slot = ATK_SLOTS;
++    if (at == 0u || !mem.IsReadable(at + AT_KIND) || !mem.IsReadable(at + AT_OPEN)) {
++        return false;
++    }
++
++    const u8 kind = mem.Read8(at + AT_KIND);
++    if (kind != KIND_MONSTER && (kind != KIND_HUNTER || mem.Read8(at + AT_VIA) != 0u)) {
++        return false;
++    }
++
++    const u32 sys = mem.IsReadable(G_SYS) ? mem.Read32(G_SYS) : 0u;
++    const float step = (sys != 0u && mem.IsReadable(sys + SYS_STEP)) ? ReadF32(mem, sys + SYS_STEP)
++                                                                     : SWITCH_STEP;
++    float delay = ReadF32(mem, at + AT_DELAY);
++    float open = ReadF32(mem, at + AT_OPEN);
++
++    int k = 0;
++    while (k < ATK_SLOTS && seen_atk[k].at != at) {
++        ++k;
++    }
++    out_slot = k;
++
++    const bool start = k == ATK_SLOTS || delay > seen_atk[k].delay + EPS ||
++                       (!(delay > 0.0f) && open > seen_atk[k].open + EPS);
++
++    if (start && step > 0.0f && step < HIGH_FPS_MAX_STEP && mem.Read8(at + AT_ALIVE) != 0u &&
++        open > 0.0f) {
++        const u32 owner = mem.Read32(at + AT_OWNER);
++        const bool use_speed =
++            (mem.Read8(at + AT_FLAGS) & 2u) != 0u && owner != 0u && mem.IsReadable(owner + OWN_SPEED);
++        const float speed = use_speed ? ReadF32(mem, owner + OWN_SPEED) : 1.0f;
++        const float grid = SWITCH_STEP * speed;
++        const float d0 = delay > 0.0f ? delay : 0.0f;
++        const float end = d0 + open;
++
++        if (grid > 0.01f) {
++            const float orig_delay = delay;
++            const float orig_open = open;
++
++            // Align the first hit test to the 30 FPS 2-frame step grid (half an update early so
++            // the nearest high-FPS update takes delay <= 0).
++            const float first =
++                grid * std::fmax(1.0f, std::ceil(d0 / grid - EPS)) - 0.5f * step * speed;
++            if (first > d0 + EPS && first < end) {
++                delay = first;
++                open = end - first;
++            }
++
++            // Extend monster attack windows to the 30 FPS last-test step multiple.
++            if (kind == KIND_MONSTER) {
++                const float last = grid * std::ceil(end / grid - EPS);
++                if (last > end + EPS) {
++                    open += last - end;
++                }
++            }
++
++            if (delay != orig_delay || open != orig_open) {
++                WriteF32(mem, at + AT_DELAY, delay);
++                WriteF32(mem, at + AT_OPEN, open);
++            }
++        }
++    }
++
++    return true;
++}
++
++void MhxxFpsFixes::ApplyAtkPost(u32 at, int slot, MemoryView& mem) {
++    if (at == 0u || !mem.IsReadable(at + AT_DELAY) || !mem.IsReadable(at + AT_OPEN)) {
++        return;
++    }
++
++    int k = slot;
++    if (k < 0 || k >= ATK_SLOTS) {
++        k = 0;
++        while (k < ATK_SLOTS && seen_atk[k].at != at) {
++            ++k;
++        }
++    }
++    if (k == ATK_SLOTS) {
++        k = static_cast<int>(seen_atk_next++ % static_cast<u32>(ATK_SLOTS));
++    }
++    seen_atk[k].at = at;
++    seen_atk[k].delay = ReadF32(mem, at + AT_DELAY);
++    seen_atk[k].open = ReadF32(mem, at + AT_OPEN);
++}
++
++MhxxFpsFixes::Grid MhxxFpsFixes::GridBefore(u32 shell, float step, float due, MemoryView& mem) {
++    Grid g{};
++    if (!mem.IsReadable(shell + SH_AGE)) {
++        return g;
++    }
++
++    g.age0 = ReadF32(mem, shell + SH_AGE);
++    g.end = g.age0 + step;
++    g.end30 = g.end;
++    if (!(step > 0.0f && step < HIGH_FPS_MAX_STEP)) {
++        return g;
++    }
++
++    if (due > 0.0f && g.age0 < due - EPS && g.end > due) {
++        g.end30 = due;
++    }
++
++    // Clamp to >= 1.0 so age0 + off never becomes negative for very small initial steps
++    // (3DS uShellPlw04_000 compares age against 240.0f via signed integer cmp).
++    const float steps30 = std::fmax(1.0f, std::ceil((g.end30 - 0.05f) / SWITCH_STEP));
++    g.off = SWITCH_STEP * steps30 - g.end + EPS;
++    WriteF32(mem, shell + SH_AGE, g.age0 + g.off);
++    return g;
++}
++
++void MhxxFpsFixes::GridAfter(u32 shell, const Grid& g, MemoryView& mem) {
++    if (g.off == 0.0f && g.end30 == g.end) {
++        return;
++    }
++    if (!mem.IsReadable(shell + SH_AGE) || !mem.IsReadable(shell + SH_AGE_WAS)) {
++        return;
++    }
++
++    float age = ReadF32(mem, shell + SH_AGE) - g.off;
++    if (age > g.age0 + EPS) {
++        age -= g.end - g.end30;
++    }
++    WriteF32(mem, shell + SH_AGE, age);
++    WriteF32(mem, shell + SH_AGE_WAS, ReadF32(mem, shell + SH_AGE_WAS) - g.off);
++}
++
++MhxxFpsFixes::PendingW04 MhxxFpsFixes::ApplyW04Pre(u32 shell, MemoryView& mem) {
++    PendingW04 state{};
++    state.shell = shell;
++    state.last_idx = -1;
++
++    if (shell == 0u || !mem.IsReadable(shell + SH_STEP) || !mem.IsReadable(shell + SH_POS + 8u) ||
++        !mem.IsReadable(shell + SH_AGE) || !mem.IsReadable(shell + SH_HITS)) {
++        return state;
++    }
++
++    state.step = ReadF32(mem, shell + SH_STEP);
++    state.p0[0] = ReadF32(mem, shell + SH_POS);
++    state.p0[1] = ReadF32(mem, shell + SH_POS + 4u);
++    state.p0[2] = ReadF32(mem, shell + SH_POS + 8u);
++    state.hits = mem.Read8(shell + SH_HITS);
++
++    int l = LastSlot(shell);
++    const float cur_age = ReadF32(mem, shell + SH_AGE);
++    if (l >= 0 && !(cur_age >= last_shells[l].age && cur_age < last_shells[l].age + HIT_FLIGHT)) {
++        last_shells[l].shell = 0;
++        l = -1;
++    }
++    state.last_idx = l;
++    state.grid = GridBefore(shell, state.step, l >= 0 ? last_shells[l].age + HIT_FLIGHT : 0.0f, mem);
++    return state;
++}
++
++void MhxxFpsFixes::ApplyW04Post(const PendingW04& state, MemoryView& mem) {
++    const u32 shell = state.shell;
++    if (shell == 0u || !mem.IsReadable(shell + SH_POS + 8u) || !mem.IsReadable(shell + SH_AGE) ||
++        !mem.IsReadable(shell + SH_AGE_WAS) || !mem.IsReadable(shell + SH_HITS)) {
++        return;
++    }
++
++    GridAfter(shell, state.grid, mem);
++
++    std::array<float, 3> p{};
++    p[0] = ReadF32(mem, shell + SH_POS);
++    p[1] = ReadF32(mem, shell + SH_POS + 4u);
++    p[2] = ReadF32(mem, shell + SH_POS + 8u);
++
++    int l = state.last_idx;
++    if (l >= 0 && last_shells[l].shell != shell) {
++        l = LastSlot(shell);
++    }
++    int k = HeldSlot(shell);
++
++    const u8 hits_after = mem.Read8(shell + SH_HITS);
++    if (hits_after != state.hits && state.step > 0.0f && state.step < HIGH_FPS_MAX_STEP) {
++        if (l < 0) {
++            l = LastSlot(0);
++        }
++        if (l < 0) {
++            l = 0;
++        }
++        last_shells[l].shell = shell;
++        last_shells[l].age = ReadF32(mem, shell + SH_AGE);
++
++        if (k < 0) {
++            k = HeldSlot(0);
++        }
++        if (k < 0) {
++            k = 0;
++        }
++        held_shells[k].shell = shell;
++        held_shells[k].left = STOP_FRAMES - state.step;
++        return;
++    }
++
++    if (k >= 0) {
++        const float hold = state.step > 0.0f ? std::fmin(held_shells[k].left, state.step) : 0.0f;
++        const float keep = state.step > 0.0f ? 1.0f - hold / state.step : 1.0f;
++        held_shells[k].left -= hold;
++        if (!(held_shells[k].left > 0.0f)) {
++            held_shells[k].shell = 0;
++        }
++        for (u32 i = 0; i < 3u; ++i) {
++            WriteF32(mem, shell + SH_POS + 4u * i, state.p0[i] + (p[i] - state.p0[i]) * keep);
++        }
++        const float age_was = ReadF32(mem, shell + SH_AGE_WAS);
++        const float age_now = ReadF32(mem, shell + SH_AGE);
++        WriteF32(mem, shell + SH_AGE, age_was + (age_now - age_was) * keep);
++    }
++}
++
++MhxxFpsFixes::PendingW10 MhxxFpsFixes::ApplyW10Pre(u32 shell, MemoryView& mem) {
++    PendingW10 state{};
++    state.shell = shell;
++
++    if (shell == 0u || !mem.IsReadable(shell + SH_STEP) || !mem.IsReadable(shell + SH_POS + 8u) ||
++        !mem.IsReadable(shell + AR_VEL + 8u) || !mem.IsReadable(shell + SH_AGE) ||
++        !mem.IsReadable(shell + AR_SLOW)) {
++        return state;
++    }
++
++    state.step = ReadF32(mem, shell + SH_STEP);
++    state.timer0 = ReadF32(mem, shell + AR_SLOW);
++    for (u32 i = 0; i < 3u; ++i) {
++        state.p0[i] = ReadF32(mem, shell + SH_POS + 4u * i);
++        state.v0[i] = ReadF32(mem, shell + AR_VEL + 4u * i);
++    }
++
++    const int k = ArrowSlot(shell);
++    const float due =
++        k >= 0 ? ReadF32(mem, shell + SH_AGE) + arrows[k].hit_at - arrows[k].since : 0.0f;
++    state.grid = GridBefore(shell, state.step, due, mem);
++    return state;
++}
++
++void MhxxFpsFixes::ApplyW10Post(const PendingW10& state, MemoryView& mem) {
++    const u32 shell = state.shell;
++    if (shell == 0u || !mem.IsReadable(shell + SH_POS + 8u) ||
++        !mem.IsReadable(shell + AR_VEL + 8u) || !mem.IsReadable(shell + AR_SLOW) ||
++        !mem.IsReadable(shell + AR_REARM)) {
++        return;
++    }
++
++    GridAfter(shell, state.grid, mem);
++
++    const float timer = ReadF32(mem, shell + AR_SLOW);
++    int k = ArrowSlot(shell);
++
++    if (state.step > 0.0f && state.step < HIGH_FPS_MAX_STEP && timer > state.timer0 + EPS) {
++        const float len = timer + state.step;
++        const float from =
++            SWITCH_STEP * std::ceil((len - SWITCH_STEP) / SWITCH_STEP - EPS);
++        if (k < 0) {
++            k = ArrowSlot(0);
++        }
++        if (k < 0) {
++            k = 0;
++        }
++        arrows[k].shell = shell;
++        arrows[k].since = state.step;
++        arrows[k].slow_from = from > 0.0f ? from : 0.0f;
++        arrows[k].hit_at = arrows[k].slow_from + SWITCH_STEP;
++        arrows[k].after = 0.0f;
++        arrows[k].after_slowed = 0.0f;
++        arrows[k].slowed = false;
++    } else if (k >= 0 && state.step > 0.0f) {
++        const float t0 = arrows[k].since;
++        const float t1 = t0 + state.step;
++        arrows[k].since = t1;
++
++        const float slow = std::clamp(
++            std::fmin(t1, arrows[k].hit_at) - std::fmax(t0, arrows[k].slow_from), 0.0f,
++            state.step);
++        const float wait =
++            std::clamp(t1 - std::fmax(t0, arrows[k].hit_at), 0.0f, state.step);
++
++        float keep = 1.0f;
++        float over = 0.0f;
++
++        if (!arrows[k].slowed && state.timer0 > 0.0f && !(timer > 0.0f)) {
++            const float n0 = std::sqrt(state.v0[0] * state.v0[0] + state.v0[1] * state.v0[1] +
++                                       state.v0[2] * state.v0[2]);
++            const float vx = ReadF32(mem, shell + AR_VEL);
++            const float vy = ReadF32(mem, shell + AR_VEL + 4u);
++            const float vz = ReadF32(mem, shell + AR_VEL + 8u);
++            const float n1 = std::sqrt(vx * vx + vy * vy + vz * vz);
++            const float f = n0 > 0.0f ? n1 / n0 : 1.0f;
++
++            over = arrows[k].after_slowed - f * arrows[k].after;
++            if (f > 0.0f && f < 1.0f) {
++                arrow_factor = f;
++            }
++
++            const float wait0 = ReadF32(mem, shell + AR_REARM);
++            if (wait0 > 0.0f) {
++                WriteF32(mem, shell + AR_REARM, std::fmax(0.0f, wait0 - (SWITCH_STEP - state.step)));
++            }
++            arrows[k].slowed = true;
++        } else if (!arrows[k].slowed && !(timer > 0.0f)) {
++            arrows[k].shell = 0;
++        } else if (!arrows[k].slowed && slow > 0.0f) {
++            keep -= slow * (1.0f - arrow_factor) / state.step;
++            arrows[k].after += slow;
++            arrows[k].after_slowed += slow * arrow_factor;
++        }
++
++        if (arrows[k].shell != 0u) {
++            keep -= wait / state.step;
++            if (keep < 0.0f) {
++                keep = 0.0f;
++            }
++            for (u32 i = 0; i < 3u; ++i) {
++                const float a = ReadF32(mem, shell + SH_POS + 4u * i);
++                WriteF32(mem, shell + SH_POS + 4u * i,
++                         state.p0[i] + (a - state.p0[i]) * keep - state.v0[i] * over);
++            }
++            if (t1 >= arrows[k].hit_at - EPS) {
++                arrows[k].shell = 0;
++            }
++        }
++    }
++}
++
++bool MhxxFpsFixes::HandleSvc(u32 swi, ARM_Interface& cpu, Memory::MemorySystem& memory) {
++    if (!active || swi < SVC_ATK_ENTER || swi > SVC_W10_EXIT) {
++        return false;
++    }
++
++    CitraMemoryView mem{memory};
++
++    auto can_push_frame = [&]() -> bool {
++        const VAddr sp_frame = cpu.GetReg(13) - 8u;
++        return mem.IsReadable(sp_frame) && mem.IsReadable(sp_frame + 4u);
++    };
++
++    auto push_frame = [&](VAddr ret_tramp, u32 obj, VAddr& out_sp_frame) -> bool {
++        const VAddr orig_sp = cpu.GetReg(13);
++        const VAddr orig_lr = cpu.GetReg(14);
++        const VAddr sp_frame = orig_sp - 8u;
++        if (!mem.IsReadable(sp_frame) || !mem.IsReadable(sp_frame + 4u)) {
++            return false;
++        }
++        mem.Write32(sp_frame, orig_lr);
++        mem.Write32(sp_frame + 4u, obj);
++        cpu.SetReg(13, sp_frame);
++        cpu.SetReg(14, ret_tramp);
++        out_sp_frame = sp_frame;
++        return true;
++    };
++
++    auto pop_frame = [&](VAddr& out_sp_frame, VAddr& out_orig_lr, u32& out_obj) {
++        out_sp_frame = cpu.GetReg(13);
++        out_orig_lr = mem.Read32(out_sp_frame);
++        out_obj = mem.Read32(out_sp_frame + 4u);
++        cpu.SetReg(13, out_sp_frame + 8u);
++        cpu.SetReg(14, out_orig_lr);
++        if ((out_orig_lr & 1u) != 0u) {
++            cpu.SetCPSR(cpu.GetCPSR() | CPSR_THUMB_BIT);
++            cpu.SetPC(out_orig_lr & ~1u);
++        } else {
++            cpu.SetCPSR(cpu.GetCPSR() & ~CPSR_THUMB_BIT);
++            cpu.SetPC(out_orig_lr);
++        }
++    };
++
++    switch (swi) {
++    case SVC_ATK_ENTER: {
++        const u32 at = cpu.GetReg(0);
++        int slot = ATK_SLOTS;
++        if (atkstep_enabled && ApplyAtkPre(at, mem, slot)) {
++            VAddr sp_frame = 0;
++            if (push_frame(TRAMP_ATK_RET, at, sp_frame)) {
++                if (pending_atk.size() >= MAX_PENDING) {
++                    pending_atk.erase(pending_atk.begin());
++                }
++                pending_atk.push_back(PendingAtk{sp_frame, at, slot});
++            }
++        }
++        cpu.SetPC(TRAMP_ATK_EXEC);
++        return true;
++    }
++    case SVC_ATK_EXIT: {
++        VAddr sp_frame = 0;
++        VAddr orig_lr = 0;
++        u32 at = 0;
++        pop_frame(sp_frame, orig_lr, at);
++
++        int slot = ATK_SLOTS;
++        for (auto it = pending_atk.rbegin(); it != pending_atk.rend(); ++it) {
++            if (it->sp_frame == sp_frame && it->at == at) {
++                slot = it->slot;
++                pending_atk.erase(std::next(it).base());
++                break;
++            }
++        }
++        if (atkstep_enabled) {
++            ApplyAtkPost(at, slot, mem);
++        }
++        return true;
++    }
++    case SVC_W04_ENTER: {
++        const u32 shell = cpu.GetReg(0);
++        if (shellstep_enabled && can_push_frame()) {
++            PendingW04 state = ApplyW04Pre(shell, mem);
++            VAddr sp_frame = 0;
++            if (push_frame(TRAMP_W04_RET, shell, sp_frame)) {
++                state.sp_frame = sp_frame;
++                if (pending_w04.size() >= MAX_PENDING) {
++                    pending_w04.erase(pending_w04.begin());
++                }
++                pending_w04.push_back(state);
++            }
++        }
++        cpu.SetPC(TRAMP_W04_EXEC);
++        return true;
++    }
++    case SVC_W04_EXIT: {
++        VAddr sp_frame = 0;
++        VAddr orig_lr = 0;
++        u32 shell = 0;
++        pop_frame(sp_frame, orig_lr, shell);
++
++        for (auto it = pending_w04.rbegin(); it != pending_w04.rend(); ++it) {
++            if (it->sp_frame == sp_frame && it->shell == shell) {
++                const PendingW04 state = *it;
++                pending_w04.erase(std::next(it).base());
++                if (shellstep_enabled) {
++                    ApplyW04Post(state, mem);
++                }
++                break;
++            }
++        }
++        return true;
++    }
++    case SVC_W10_ENTER: {
++        const u32 shell = cpu.GetReg(0);
++        if (shellstep_enabled && can_push_frame()) {
++            PendingW10 state = ApplyW10Pre(shell, mem);
++            VAddr sp_frame = 0;
++            if (push_frame(TRAMP_W10_RET, shell, sp_frame)) {
++                state.sp_frame = sp_frame;
++                if (pending_w10.size() >= MAX_PENDING) {
++                    pending_w10.erase(pending_w10.begin());
++                }
++                pending_w10.push_back(state);
++            }
++        }
++        cpu.SetPC(TRAMP_W10_EXEC);
++        return true;
++    }
++    case SVC_W10_EXIT: {
++        VAddr sp_frame = 0;
++        VAddr orig_lr = 0;
++        u32 shell = 0;
++        pop_frame(sp_frame, orig_lr, shell);
++
++        for (auto it = pending_w10.rbegin(); it != pending_w10.rend(); ++it) {
++            if (it->sp_frame == sp_frame && it->shell == shell) {
++                const PendingW10 state = *it;
++                pending_w10.erase(std::next(it).base());
++                if (shellstep_enabled) {
++                    ApplyW10Post(state, mem);
++                }
++                break;
++            }
++        }
++        return true;
++    }
++    default:
++        return false;
++    }
++}
++
++} // namespace Core
+diff --git a/src/core/hle/mhxx_fps_fixes.h b/src/core/hle/mhxx_fps_fixes.h
+new file mode 100644
+index 000000000..e533a1f5c
+--- /dev/null
++++ b/src/core/hle/mhxx_fps_fixes.h
+@@ -0,0 +1,254 @@
++// Copyright 2026 Citra Emulator Project
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++#pragma once
++
++#include <array>
++#include <optional>
++#include <vector>
++#include "common/common_types.h"
++
++namespace Memory {
++class MemorySystem;
++}
++
++namespace Core {
++
++class ARM_Interface;
++
++/**
++ * High-FPS gameplay fidelity fixes for Monster Hunter XX (3DS, JP v1.4.0, Title ID 0004000000197100),
++ * ported from MHGURecomp's atkstep.c and shellstep.c.
++ *
++ * Uses virtual-only code-fetch interception (MemoryReadCode + private SVC trampolines) so guest
++ * memory and .text padding caves (0x00BF2500..0x00BF3000) remain untouched and 100% compatible with
++ * existing cheats and savestates.
++ */
++class MhxxFpsFixes {
++public:
++    static constexpr u64 MHXX_JP_TITLE_ID = 0x0004000000197100ull;
++
++    // 3DS MHXX v1.4.0 verified virtual addresses (code.bin SHA256 6f66928e...)
++    static constexpr VAddr G_SYS = 0x00D4BD4Cu;
++    static constexpr VAddr FN_ATK_UPDATE = 0x0099BFDCu; // MhHitAtk::update (vt 0x00CF955C + 0x18)
++    static constexpr VAddr FN_W04_UPDATE = 0x00500270u; // uShellPlw04_000::update (vt 0x00CDF2E0 + 0x24)
++    static constexpr VAddr FN_W10_UPDATE = 0x0050A92Cu; // uShellPlw10_000::update (vt 0x00CDFF88 + 0x24)
++
++    // Expected original entry words at each hooked function (version guard)
++    static constexpr u32 ORIG_ATK_WORD0 = 0xE92D41F0u; // push {r4, r5, r6, r7, r8, lr}
++    static constexpr u32 ORIG_ATK_WORD1 = 0xE1A04000u; // mov  r4, r0
++    static constexpr u32 ORIG_W04_WORD0 = 0xE92D43F0u; // push {r4, r5, r6, r7, r8, sb, lr}
++    static constexpr u32 ORIG_W04_WORD1 = 0xE1A04000u; // mov  r4, r0
++    static constexpr u32 ORIG_W10_WORD0 = 0xE92D41F0u; // push {r4, r5, r6, r7, r8, lr}
++    static constexpr u32 ORIG_W10_WORD1 = 0xE1A04000u; // mov  r4, r0
++
++    // Unmapped virtual-only trampoline space (< PROCESS_IMAGE_VADDR 0x00100000)
++    static constexpr VAddr TRAMP_BASE = 0x000F0000u;
++    static constexpr VAddr TRAMP_END = 0x000F0030u;
++
++    static constexpr VAddr TRAMP_ATK_EXEC = TRAMP_BASE + 0x00u;
++    static constexpr VAddr TRAMP_ATK_BR = TRAMP_BASE + 0x04u;
++    static constexpr VAddr TRAMP_ATK_RET = TRAMP_BASE + 0x08u;
++
++    static constexpr VAddr TRAMP_W04_EXEC = TRAMP_BASE + 0x10u;
++    static constexpr VAddr TRAMP_W04_BR = TRAMP_BASE + 0x14u;
++    static constexpr VAddr TRAMP_W04_RET = TRAMP_BASE + 0x18u;
++
++    static constexpr VAddr TRAMP_W10_EXEC = TRAMP_BASE + 0x20u;
++    static constexpr VAddr TRAMP_W10_BR = TRAMP_BASE + 0x24u;
++    static constexpr VAddr TRAMP_W10_RET = TRAMP_BASE + 0x28u;
++
++    // Private SVC immediates intercepted before 3DS kernel SVC dispatch
++    static constexpr u32 SVC_ATK_ENTER = 0x00F0u;
++    static constexpr u32 SVC_ATK_EXIT = 0x00F1u;
++    static constexpr u32 SVC_W04_ENTER = 0x00F2u;
++    static constexpr u32 SVC_W04_EXIT = 0x00F3u;
++    static constexpr u32 SVC_W10_ENTER = 0x00F4u;
++    static constexpr u32 SVC_W10_EXIT = 0x00F5u;
++
++    // Verified 3DS MHXX v1.4.0 struct offsets
++    static constexpr u32 SYS_STEP = 0x5Cu;
++
++    // MhHitAtk
++    static constexpr u32 AT_ALIVE = 0x05u;
++    static constexpr u32 AT_OWNER = 0x0Cu;
++    static constexpr u32 AT_VIA = 0x10u;
++    static constexpr u32 AT_FLAGS = 0x31u;
++    static constexpr u32 AT_DELAY = 0x5Cu;
++    static constexpr u32 AT_OPEN = 0x60u;
++    static constexpr u32 AT_KIND = 0x6Du;
++    static constexpr u32 OWN_SPEED = 0x2A4u;
++
++    // uShellPlw04_000 / uShellPlw10_000
++    static constexpr u32 SH_STEP = 0x1Cu;
++    static constexpr u32 SH_POS = 0x40u;
++    static constexpr u32 SH_AGE = 0xFFCu;
++    static constexpr u32 SH_AGE_WAS = 0x1000u;
++    static constexpr u32 SH_HITS = 0x1258u;   // u8 on 3DS
++    static constexpr u32 AR_VEL = 0xCB8u;     // f32[3]
++    static constexpr u32 AR_SLOW = 0x1264u;   // f32
++    static constexpr u32 AR_REARM = 0x108Cu;  // f32 (embedded atk0 + 0x5C)
++
++    /// Minimal memory interface to support both Citra MemorySystem and offline unit tests.
++    class MemoryView {
++    public:
++        virtual ~MemoryView() = default;
++        virtual bool IsReadable(VAddr addr) const = 0;
++        virtual u8 Read8(VAddr addr) = 0;
++        virtual u32 Read32(VAddr addr) = 0;
++        virtual void Write32(VAddr addr, u32 value) = 0;
++    };
++
++    struct Grid {
++        float age0{};
++        float end{};
++        float end30{};
++        float off{};
++    };
++
++    struct PendingAtk {
++        VAddr sp_frame{};
++        u32 at{};
++        int slot{};
++    };
++
++    struct PendingW04 {
++        VAddr sp_frame{};
++        u32 shell{};
++        float step{};
++        std::array<float, 3> p0{};
++        u8 hits{};
++        int last_idx{};
++        Grid grid{};
++    };
++
++    struct PendingW10 {
++        VAddr sp_frame{};
++        u32 shell{};
++        float step{};
++        float timer0{};
++        std::array<float, 3> p0{};
++        std::array<float, 3> v0{};
++        Grid grid{};
++    };
++
++    MhxxFpsFixes();
++    ~MhxxFpsFixes() = default;
++
++    /// Resets runtime state and activates hooks if the loaded game matches MHXX JP v1.4.0.
++    void OnGameLoaded(u64 title_id, Memory::MemorySystem& memory);
++
++    /// Overload for unit tests using a custom MemoryView.
++    void OnGameLoaded(u64 title_id, MemoryView& memory);
++
++    /// Deactivates built-in hooks if guest code (e.g. a 3GX plugin) patched any hooked entry.
++    void CheckGuestCodeModified(Memory::MemorySystem& memory);
++    void CheckGuestCodeModified(MemoryView& memory);
++
++    /// Disables hooks and clears all runtime tracking tables.
++    void Reset();
++
++    [[nodiscard]] bool IsActive() const {
++        return active;
++    }
++
++    [[nodiscard]] bool IsAtkStepEnabled() const {
++        return active && atkstep_enabled;
++    }
++
++    [[nodiscard]] bool IsShellStepEnabled() const {
++        return active && shellstep_enabled;
++    }
++
++    /**
++     * Virtual instruction fetch hook for Dynarmic/DynCom.
++     * Returns an override instruction word for hooked entries and virtual trampolines,
++     * or std::nullopt to fall back to normal guest memory fetch.
++     */
++    [[nodiscard]] std::optional<u32> ReadCode(VAddr vaddr) const;
++
++    /**
++     * Handles private hook SVCs (0xF0..0xF5).
++     * Returns true if the SVC was consumed by MhxxFpsFixes (caller must not forward to kernel).
++     */
++    bool HandleSvc(u32 swi, ARM_Interface& cpu, Memory::MemorySystem& memory);
++
++    // Direct entry/exit helpers exposed for deterministic unit testing
++    bool ApplyAtkPre(u32 at, MemoryView& mem, int& out_slot);
++    void ApplyAtkPost(u32 at, int slot, MemoryView& mem);
++
++    PendingW04 ApplyW04Pre(u32 shell, MemoryView& mem);
++    void ApplyW04Post(const PendingW04& state, MemoryView& mem);
++
++    PendingW10 ApplyW10Pre(u32 shell, MemoryView& mem);
++    void ApplyW10Post(const PendingW10& state, MemoryView& mem);
++
++private:
++    static constexpr u32 MakeArmBranch(VAddr from, VAddr to) {
++        const s32 delta = static_cast<s32>(to) - static_cast<s32>(from + 8u);
++        return 0xEA000000u | (static_cast<u32>(delta >> 2) & 0x00FFFFFFu);
++    }
++
++    static constexpr u32 MakeArmSvc(u32 imm24) {
++        return 0xEF000000u | (imm24 & 0x00FFFFFFu);
++    }
++
++    void ClearState();
++    static float ReadF32(MemoryView& mem, VAddr addr);
++    static void WriteF32(MemoryView& mem, VAddr addr, float value);
++
++    Grid GridBefore(u32 shell, float step, float due, MemoryView& mem);
++    void GridAfter(u32 shell, const Grid& g, MemoryView& mem);
++
++    int HeldSlot(u32 shell) const;
++    int LastSlot(u32 shell) const;
++    int ArrowSlot(u32 shell) const;
++
++    bool active{false};
++    bool atkstep_enabled{true};
++    bool shellstep_enabled{true};
++
++    // atkstep state (mirrors MHGURecomp/runtime/hle/atkstep.c)
++    static constexpr int ATK_SLOTS = 256;
++    struct SeenAtk {
++        u32 at{};
++        float delay{};
++        float open{};
++    };
++    std::array<SeenAtk, ATK_SLOTS> seen_atk{};
++    u32 seen_atk_next{0};
++
++    // shellstep state (mirrors MHGURecomp/runtime/hle/shellstep.c)
++    static constexpr int MAX_HELD = 16;
++    struct HeldShell {
++        u32 shell{};
++        float left{};
++    };
++    struct LastShell {
++        u32 shell{};
++        float age{};
++    };
++    struct ArrowState {
++        u32 shell{};
++        float since{};
++        float slow_from{};
++        float hit_at{};
++        float after{};
++        float after_slowed{};
++        bool slowed{};
++    };
++
++    std::array<HeldShell, MAX_HELD> held_shells{};
++    std::array<LastShell, MAX_HELD> last_shells{};
++    std::array<ArrowState, MAX_HELD> arrows{};
++    float arrow_factor{1.0f};
++
++    // Per-call host-side state matched against guest stack frame SP
++    static constexpr std::size_t MAX_PENDING = 64;
++    std::vector<PendingAtk> pending_atk;
++    std::vector<PendingW04> pending_w04;
++    std::vector<PendingW10> pending_w10;
++};
++
++} // namespace Core
+diff --git a/src/core/perf_stats.cpp b/src/core/perf_stats.cpp
+index 0d30a9187..672ef67fc 100644
+--- a/src/core/perf_stats.cpp
++++ b/src/core/perf_stats.cpp
+@@ -9,6 +9,19 @@
+ #include <numeric>
+ #include <sstream>
+ #include <thread>
++#ifdef _WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#include <timeapi.h>
++#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
++#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
++#endif
++#endif
+ #include <fmt/chrono.h>
+ #include <fmt/format.h>
+ #include "common/file_util.h"
+@@ -28,6 +41,60 @@ constexpr std::size_t IgnoreFrames = 5;
+ 
+ namespace Core {
+ 
++namespace {
++#ifdef _WIN32
++struct WinTimerResolutionGuard {
++    WinTimerResolutionGuard() {
++        timeBeginPeriod(1);
++    }
++    ~WinTimerResolutionGuard() {
++        timeEndPeriod(1);
++    }
++};
++
++struct WinWaitableTimer {
++    HANDLE handle = nullptr;
++    WinWaitableTimer() {
++        handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                        TIMER_ALL_ACCESS);
++        if (!handle) {
++            handle = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
++        }
++    }
++    ~WinWaitableTimer() {
++        if (handle) {
++            CloseHandle(handle);
++        }
++    }
++};
++
++void SleepUntilPrecise(PerfStats::Clock::time_point target) {
++    static const WinTimerResolutionGuard timer_resolution_guard{};
++    thread_local WinWaitableTimer timer{};
++
++    for (;;) {
++        const auto now = PerfStats::Clock::now();
++        if (now >= target) {
++            return;
++        }
++        const auto left_ns =
++            std::chrono::duration_cast<std::chrono::nanoseconds>(target - now).count();
++        if (left_ns < 200'000) {
++            YieldProcessor();
++            continue;
++        }
++        LARGE_INTEGER due{};
++        due.QuadPart = -static_cast<LONGLONG>((left_ns - 100'000) / 100);
++        if (!timer.handle || !SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) {
++            Sleep(1);
++            continue;
++        }
++        WaitForSingleObject(timer.handle, INFINITE);
++    }
++}
++#endif
++} // namespace
++
+ PerfStats::PerfStats(u64 title_id) : title_id(title_id) {}
+ 
+ PerfStats::~PerfStats() {
+@@ -161,7 +228,11 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
+         std::clamp(frame_limiting_delta_err, -max_lag_time_us, max_lag_time_us);
+ 
+     if (frame_limiting_delta_err > microseconds::zero()) {
++#ifdef _WIN32
++        SleepUntilPrecise(now + frame_limiting_delta_err);
++#else
+         std::this_thread::sleep_for(frame_limiting_delta_err);
++#endif
+         auto now_after_sleep = Clock::now();
+         frame_limiting_delta_err -= duration_cast<microseconds>(now_after_sleep - now);
+         now = now_after_sleep;
+diff --git a/src/tests/CMakeLists.txt b/src/tests/CMakeLists.txt
+index baddc1ada..4b80e0d93 100644
+--- a/src/tests/CMakeLists.txt
++++ b/src/tests/CMakeLists.txt
+@@ -7,6 +7,7 @@ add_executable(tests
+     core/hle/kernel/hle_ipc.cpp
+     core/memory/memory.cpp
+     core/memory/vm_manager.cpp
++    core/mhxx_fps_fixes.cpp
+     precompiled_headers.h
+     audio_core/hle/hle.cpp
+     audio_core/hle/source.cpp
+diff --git a/src/tests/core/mhxx_fps_fixes.cpp b/src/tests/core/mhxx_fps_fixes.cpp
+new file mode 100644
+index 000000000..af9e9c658
+--- /dev/null
++++ b/src/tests/core/mhxx_fps_fixes.cpp
+@@ -0,0 +1,375 @@
++// Copyright 2026 Citra Emulator Project
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++#include <catch2/catch_test_macros.hpp>
++
++#include <cmath>
++#include <cstring>
++#include <unordered_map>
++#include "core/core_timing.h"
++#include "core/hle/mhxx_fps_fixes.h"
++#include "video_core/gpu.h"
++
++namespace {
++
++using Core::MhxxFpsFixes;
++
++class MockMemoryView final : public MhxxFpsFixes::MemoryView {
++public:
++    bool IsReadable(VAddr addr) const override {
++        return bytes.find(addr) != bytes.end();
++    }
++
++    u8 Read8(VAddr addr) override {
++        auto it = bytes.find(addr);
++        return it != bytes.end() ? it->second : 0u;
++    }
++
++    u32 Read32(VAddr addr) override {
++        u32 value = 0;
++        for (u32 i = 0; i < 4u; ++i) {
++            value |= static_cast<u32>(Read8(addr + i)) << (8u * i);
++        }
++        return value;
++    }
++
++    void Write8(VAddr addr, u8 value) {
++        bytes[addr] = value;
++    }
++
++    void Write32(VAddr addr, u32 value) override {
++        for (u32 i = 0; i < 4u; ++i) {
++            bytes[addr + i] = static_cast<u8>((value >> (8u * i)) & 0xFFu);
++        }
++    }
++
++    float ReadF32(VAddr addr) {
++        const u32 bits = Read32(addr);
++        float value = 0.0f;
++        std::memcpy(&value, &bits, sizeof(value));
++        return value;
++    }
++
++    void WriteF32(VAddr addr, float value) {
++        u32 bits = 0;
++        std::memcpy(&bits, &value, sizeof(bits));
++        Write32(addr, bits);
++    }
++
++    void MapZeroRegion(VAddr base, u32 size) {
++        for (u32 i = 0; i < size; ++i) {
++            bytes[base + i] = 0u;
++        }
++    }
++
++    void InstallValidMhxx140Signature() {
++        Write32(MhxxFpsFixes::FN_ATK_UPDATE, MhxxFpsFixes::ORIG_ATK_WORD0);
++        Write32(MhxxFpsFixes::FN_ATK_UPDATE + 4u, MhxxFpsFixes::ORIG_ATK_WORD1);
++        Write32(MhxxFpsFixes::FN_W04_UPDATE, MhxxFpsFixes::ORIG_W04_WORD0);
++        Write32(MhxxFpsFixes::FN_W04_UPDATE + 4u, MhxxFpsFixes::ORIG_W04_WORD1);
++        Write32(MhxxFpsFixes::FN_W10_UPDATE, MhxxFpsFixes::ORIG_W10_WORD0);
++        Write32(MhxxFpsFixes::FN_W10_UPDATE + 4u, MhxxFpsFixes::ORIG_W10_WORD1);
++    }
++
++private:
++    std::unordered_map<VAddr, u8> bytes;
++};
++
++bool ApproxEqual(float actual, float expected, float tol = 1e-3f) {
++    return std::fabs(actual - expected) <= tol;
++}
++
++} // namespace
++
++TEST_CASE("MhxxFpsFixes[Lcd60HzTiming]", "[core]") {
++    REQUIRE(VideoCore::FRAME_TICKS == 4468531ull);
++    REQUIRE(std::fabs(SCREEN_REFRESH_RATE - 60.0) < 1e-5);
++}
++
++TEST_CASE("MhxxFpsFixes[SignatureAndVirtualTrampolines]", "[core]") {
++    MockMemoryView mem;
++    mem.InstallValidMhxx140Signature();
++
++    MhxxFpsFixes fixes;
++    REQUIRE_FALSE(fixes.IsActive());
++    REQUIRE_FALSE(fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value());
++
++    // Wrong Title ID must not activate.
++    fixes.OnGameLoaded(0x0004000000187000ull, mem);
++    REQUIRE_FALSE(fixes.IsActive());
++    REQUIRE_FALSE(fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value());
++
++    // Wrong binary version signature must not activate.
++    mem.Write32(MhxxFpsFixes::FN_W04_UPDATE, 0xE12FFF1Eu);
++    fixes.OnGameLoaded(MhxxFpsFixes::MHXX_JP_TITLE_ID, mem);
++    REQUIRE_FALSE(fixes.IsActive());
++
++    // Restore valid v1.4.0 signature -> activates.
++    mem.InstallValidMhxx140Signature();
++    fixes.OnGameLoaded(MhxxFpsFixes::MHXX_JP_TITLE_ID, mem);
++    REQUIRE(fixes.IsActive());
++
++    // Hook entries emit private SVCs.
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE) == 0xEF0000F0u);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::FN_W04_UPDATE) == 0xEF0000F2u);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::FN_W10_UPDATE) == 0xEF0000F4u);
++
++    // Virtual trampolines emit original prologues, exact ARM branches, and exit SVCs.
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_ATK_EXEC) == MhxxFpsFixes::ORIG_ATK_WORD0);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_ATK_BR) == 0xEA22AFF5u);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_ATK_RET) == 0xEF0000F1u);
++
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_W04_EXEC) == MhxxFpsFixes::ORIG_W04_WORD0);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_W04_BR) == 0xEA104096u);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_W04_RET) == 0xEF0000F3u);
++
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_W10_EXEC) == MhxxFpsFixes::ORIG_W10_WORD0);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_W10_BR) == 0xEA106A41u);
++    REQUIRE(fixes.ReadCode(MhxxFpsFixes::TRAMP_W10_RET) == 0xEF0000F5u);
++
++    // Unrelated addresses (including user cheat padding caves) stay untouched.
++    REQUIRE_FALSE(fixes.ReadCode(0x00BF2500u).has_value());
++    REQUIRE_FALSE(fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE + 4u).has_value());
++
++    // If a 3GX plugin patches a hooked entry, CheckGuestCodeModified yields cleanly.
++    fixes.CheckGuestCodeModified(mem);
++    REQUIRE(fixes.IsActive());
++    mem.Write32(MhxxFpsFixes::FN_ATK_UPDATE, 0xE51FF004u);
++    fixes.CheckGuestCodeModified(mem);
++    REQUIRE_FALSE(fixes.IsActive());
++    REQUIRE_FALSE(fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value());
++
++    // Re-activate then test explicit Reset().
++    mem.InstallValidMhxx140Signature();
++    fixes.OnGameLoaded(MhxxFpsFixes::MHXX_JP_TITLE_ID, mem);
++    REQUIRE(fixes.IsActive());
++
++    fixes.Reset();
++    REQUIRE_FALSE(fixes.IsActive());
++    REQUIRE_FALSE(fixes.ReadCode(MhxxFpsFixes::FN_ATK_UPDATE).has_value());
++}
++
++TEST_CASE("MhxxFpsFixes[AtkStepMonsterAndHunterWindows]", "[core]") {
++    MockMemoryView mem;
++    constexpr VAddr SYS = 0x08001000u;
++    constexpr VAddr OWNER = 0x08002000u;
++    constexpr VAddr ATK_MON = 0x08003000u;
++    constexpr VAddr ATK_HUNTER_WPN = 0x08003200u;
++    constexpr VAddr ATK_HUNTER_SHELL = 0x08003400u;
++
++    mem.MapZeroRegion(SYS, 0x100u);
++    mem.MapZeroRegion(OWNER, 0x300u);
++    mem.MapZeroRegion(ATK_MON, 0x100u);
++    mem.MapZeroRegion(ATK_HUNTER_WPN, 0x100u);
++    mem.MapZeroRegion(ATK_HUNTER_SHELL, 0x100u);
++
++    mem.Write32(MhxxFpsFixes::G_SYS, SYS);
++    mem.WriteF32(SYS + MhxxFpsFixes::SYS_STEP, 1.0f); // 60 FPS
++
++    MhxxFpsFixes fixes;
++
++    // 1. Monster attack (Hellblade tail slam: delay=82, open=20, speed=1.207).
++    // grid = 2.0 * 1.207 = 2.414; end = 102.0; ceil(102 / 2.414 - 0.001) = 43 -> last = 103.802.
++    mem.WriteF32(OWNER + MhxxFpsFixes::OWN_SPEED, 1.207f);
++    mem.Write8(ATK_MON + MhxxFpsFixes::AT_ALIVE, 1u);
++    mem.Write32(ATK_MON + MhxxFpsFixes::AT_OWNER, OWNER);
++    mem.Write8(ATK_MON + MhxxFpsFixes::AT_FLAGS, 2u);
++    mem.WriteF32(ATK_MON + MhxxFpsFixes::AT_DELAY, 82.0f);
++    mem.WriteF32(ATK_MON + MhxxFpsFixes::AT_OPEN, 20.0f);
++    mem.Write8(ATK_MON + MhxxFpsFixes::AT_KIND, 2u);
++
++    int slot = -1;
++    REQUIRE(fixes.ApplyAtkPre(ATK_MON, mem, slot));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_DELAY), 82.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN), 21.802f));
++
++    // Simulate one engine countdown step and verify frame 2 does not re-extend.
++    mem.WriteF32(ATK_MON + MhxxFpsFixes::AT_DELAY, 82.0f - 1.207f);
++    fixes.ApplyAtkPost(ATK_MON, slot, mem);
++    const float open_after_start = mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN);
++    REQUIRE(fixes.ApplyAtkPre(ATK_MON, mem, slot));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN), open_after_start));
++
++    // 2. Hunter weapon attack (Critical Juncture counter: delay=0, open=15, via=0, speed=1.0).
++    // First test shifts to 30fps frame 2 (delay=1.5, open=13.5 so update 2 hits delay<=0).
++    mem.Write8(ATK_HUNTER_WPN + MhxxFpsFixes::AT_ALIVE, 1u);
++    mem.Write8(ATK_HUNTER_WPN + MhxxFpsFixes::AT_VIA, 0u);
++    mem.Write8(ATK_HUNTER_WPN + MhxxFpsFixes::AT_FLAGS, 0u);
++    mem.WriteF32(ATK_HUNTER_WPN + MhxxFpsFixes::AT_DELAY, 0.0f);
++    mem.WriteF32(ATK_HUNTER_WPN + MhxxFpsFixes::AT_OPEN, 15.0f);
++    mem.Write8(ATK_HUNTER_WPN + MhxxFpsFixes::AT_KIND, 1u);
++
++    REQUIRE(fixes.ApplyAtkPre(ATK_HUNTER_WPN, mem, slot));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_HUNTER_WPN + MhxxFpsFixes::AT_DELAY), 1.5f));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_HUNTER_WPN + MhxxFpsFixes::AT_OPEN), 13.5f));
++
++    // 3. Hunter non-weapon attack (via != 0) must be bypassed untouched.
++    mem.Write8(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_ALIVE, 1u);
++    mem.Write8(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_VIA, 2u);
++    mem.WriteF32(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_DELAY, 0.0f);
++    mem.WriteF32(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_OPEN, 15.0f);
++    mem.Write8(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_KIND, 1u);
++
++    REQUIRE_FALSE(fixes.ApplyAtkPre(ATK_HUNTER_SHELL, mem, slot));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_DELAY), 0.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_HUNTER_SHELL + MhxxFpsFixes::AT_OPEN), 15.0f));
++
++    // 4. Native 30 FPS (step=2.0 and jitter=1.995) must leave attacks completely untouched.
++    fixes.Reset();
++    mem.WriteF32(SYS + MhxxFpsFixes::SYS_STEP, 1.995f);
++    mem.WriteF32(ATK_MON + MhxxFpsFixes::AT_DELAY, 82.0f);
++    mem.WriteF32(ATK_MON + MhxxFpsFixes::AT_OPEN, 20.0f);
++    REQUIRE(fixes.ApplyAtkPre(ATK_MON, mem, slot));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_DELAY), 82.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(ATK_MON + MhxxFpsFixes::AT_OPEN), 20.0f));
++}
++
++TEST_CASE("MhxxFpsFixes[ShellStepBowgunPierce60Fps]", "[core]") {
++    MockMemoryView mem;
++    constexpr VAddr SHELL = 0x08010000u;
++    mem.MapZeroRegion(SHELL, 0x1300u);
++
++    MhxxFpsFixes fixes;
++
++    // Setup Pierce Lv1 shell at 60 FPS (step=1.0), approaching Hit 1 at age=12.0.
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_STEP, 1.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_POS, 600.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE, 12.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE_WAS, 11.0f);
++    mem.Write8(SHELL + MhxxFpsFixes::SH_HITS, 0u);
++
++    // Frame 13: odd-age update hits monster -> GridBefore aligns engine-visible age to 14.001
++    // (30fps critical distance grid), shell stops for this update and increments hits to 1.
++    auto st = fixes.ApplyW04Pre(SHELL, mem);
++    const float engine_seen_age_before_step = mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE);
++    REQUIRE(ApproxEqual(engine_seen_age_before_step, 13.001f));
++    // On a hit, game stands still (pos unchanged, age unchanged, age_was copied, hits++).
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE_WAS, engine_seen_age_before_step);
++    mem.Write8(SHELL + MhxxFpsFixes::SH_HITS, 1u);
++    fixes.ApplyW04Post(st, mem);
++
++    // True age restored to 12.0, position unchanged at 600.0.
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 600.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 12.0f));
++
++    // Next update (2nd frame of 2-frame hitstop): engine tries to fly +50 units and age +1.0,
++    // but ApplyW04Post must hold both position and age completely still.
++    st = fixes.ApplyW04Pre(SHELL, mem);
++    const float age_in = mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE_WAS, age_in);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE, age_in + 1.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_POS, mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS) + 50.0f);
++    fixes.ApplyW04Post(st, mem);
++
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 600.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 12.0f));
++
++    // Following 4 flight frames move 4 * 50 = 200 units (matching 30 FPS spacing) and age 12 -> 16.
++    for (int f = 0; f < 4; ++f) {
++        st = fixes.ApplyW04Pre(SHELL, mem);
++        const float a = mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE);
++        mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE_WAS, a);
++        mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE, a + 1.0f);
++        mem.WriteF32(SHELL + MhxxFpsFixes::SH_POS, mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS) + 50.0f);
++        fixes.ApplyW04Post(st, mem);
++    }
++
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 800.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 16.0f));
++
++    // Very small initial step at age 0 must never make SH_AGE negative.
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_STEP, 0.01f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE, 0.0f);
++    st = fixes.ApplyW04Pre(SHELL, mem);
++    REQUIRE(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE) > 0.0f);
++    fixes.ApplyW04Post(st, mem);
++
++    // 30 FPS (step = 2.0) must leave bowgun shells untouched.
++    fixes.Reset();
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_STEP, 2.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_POS, 100.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE, 12.0f);
++    mem.Write8(SHELL + MhxxFpsFixes::SH_HITS, 0u);
++    st = fixes.ApplyW04Pre(SHELL, mem);
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 12.0f));
++    mem.Write8(SHELL + MhxxFpsFixes::SH_HITS, 1u);
++    fixes.ApplyW04Post(st, mem);
++
++    // Subsequent 30 FPS frame flies freely without any extra hold.
++    st = fixes.ApplyW04Pre(SHELL, mem);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_POS, 200.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE_WAS, 12.0f);
++    mem.WriteF32(SHELL + MhxxFpsFixes::SH_AGE, 14.0f);
++    fixes.ApplyW04Post(st, mem);
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_POS), 200.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(SHELL + MhxxFpsFixes::SH_AGE), 14.0f));
++}
++
++TEST_CASE("MhxxFpsFixes[ShellStepBowPierceArrow60Fps]", "[core]") {
++    MockMemoryView mem;
++    constexpr VAddr ARROW1 = 0x08020000u;
++    constexpr VAddr ARROW2 = 0x08022000u;
++    mem.MapZeroRegion(ARROW1, 0x1300u);
++    mem.MapZeroRegion(ARROW2, 0x1300u);
++
++    MhxxFpsFixes fixes;
++
++    auto run_arrow_gap = [&](VAddr arrow) {
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_STEP, 1.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_POS, 0.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_VEL, 100.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE, 16.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_SLOW, 0.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_REARM, 0.0f);
++
++        // Update 1: hit starts 4-frame timer (stored as 4 - step = 3.0), moves +100.
++        auto st = fixes.ApplyW10Pre(arrow, mem);
++        float a = mem.ReadF32(arrow + MhxxFpsFixes::SH_AGE);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE_WAS, a);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE, a + 1.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_POS, mem.ReadF32(arrow + MhxxFpsFixes::SH_POS) + 100.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_SLOW, 3.0f);
++        fixes.ApplyW10Post(st, mem);
++
++        // Update 2 (frame 1 -> 2): timer 3 -> 2, moves +100.
++        st = fixes.ApplyW10Pre(arrow, mem);
++        a = mem.ReadF32(arrow + MhxxFpsFixes::SH_AGE);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE_WAS, a);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE, a + 1.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_POS, mem.ReadF32(arrow + MhxxFpsFixes::SH_POS) + 100.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_SLOW, 2.0f);
++        fixes.ApplyW10Post(st, mem);
++
++        // Update 3 (frame 2 -> 3): timer 2 -> 1, engine moves +100 (un-slowed).
++        st = fixes.ApplyW10Pre(arrow, mem);
++        a = mem.ReadF32(arrow + MhxxFpsFixes::SH_AGE);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE_WAS, a);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE, a + 1.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_POS, mem.ReadF32(arrow + MhxxFpsFixes::SH_POS) + 100.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_SLOW, 1.0f);
++        fixes.ApplyW10Post(st, mem);
++
++        // Update 4 (frame 3 -> 4): timer expires (1 -> 0), engine slows velocity by 0.7, moves +70,
++        // and sets 1-frame rearm wait.
++        st = fixes.ApplyW10Pre(arrow, mem);
++        a = mem.ReadF32(arrow + MhxxFpsFixes::SH_AGE);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE_WAS, a);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_AGE, a + 1.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_VEL, 70.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::SH_POS, mem.ReadF32(arrow + MhxxFpsFixes::SH_POS) + 70.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_SLOW, 0.0f);
++        mem.WriteF32(arrow + MhxxFpsFixes::AR_REARM, 1.0f);
++        fixes.ApplyW10Post(st, mem);
++    };
++
++    // First arrow (learns 0.7 factor and pulls back overshoot on frame 4).
++    run_arrow_gap(ARROW1);
++    REQUIRE(ApproxEqual(mem.ReadF32(ARROW1 + MhxxFpsFixes::SH_POS), 340.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(ARROW1 + MhxxFpsFixes::AR_REARM), 0.0f));
++
++    // Second arrow (slows directly from frame 2 using learned 0.7 factor).
++    run_arrow_gap(ARROW2);
++    REQUIRE(ApproxEqual(mem.ReadF32(ARROW2 + MhxxFpsFixes::SH_POS), 340.0f));
++    REQUIRE(ApproxEqual(mem.ReadF32(ARROW2 + MhxxFpsFixes::AR_REARM), 0.0f));
++}
+diff --git a/src/video_core/gpu.h b/src/video_core/gpu.h
+index c5dd2c868..98b09fd6e 100644
+--- a/src/video_core/gpu.h
++++ b/src/video_core/gpu.h
+@@ -32,8 +32,9 @@ class EmuWindow;
+ 
+ namespace VideoCore {
+ 
+-/// Measured on hardware to be 2240568 timer cycles or 4481136 ARM11 cycles
+-constexpr u64 FRAME_TICKS = 4481136ull;
++/// Adjusted from real hardware 4481136 (59.831225 Hz) to 4468531 (59.99999910 Hz)
++/// so 60 FPS patches (60.0f against 268111856 Hz) stay phase-locked without the ~6s cadence drop.
++constexpr u64 FRAME_TICKS = 4468531ull;
+ 
+ class GraphicsDebugger;
+ class RendererBase;

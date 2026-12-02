@@ -1,0 +1,50 @@
+[
+  {
+    "file": "mhxx_60fps_fix.3gx",
+    "size": 3616,
+    "sha256": "1f74c4a7e0031d39ed7fafaf6bd42ce0b6553881a804cc9a57134f524c5359a8",
+    "flags": "0x25",
+    "exe_load_checksum": "0x2259B10D",
+    "code_offset": "0x1B0",
+    "code_size": 3152,
+    "rodata_size": 16,
+    "data_size": 16,
+    "bss_size": 4096,
+    "layout": {
+      "code_va": 117440768,
+      "code_size": 3152,
+      "code_insn_count": 750,
+      "const_pool_va": 117443780,
+      "rodata_va": 117443920,
+      "rodata_size": 16,
+      "data_va": 117443936,
+      "data_size": 16,
+      "bss_va": 117443952,
+      "bss_size": 4096
+    }
+  },
+  {
+    "file": "mhxx_60fps_allinone_lcd5983.3gx",
+    "size": 3748,
+    "sha256": "1df31b5e31e10eaadc3fc481ac633d2ee80e2664673ccc7cd202c4e4ae99187e",
+    "flags": "0x25",
+    "exe_load_checksum": "0x1136E461",
+    "code_offset": "0x1F4",
+    "code_size": 3216,
+    "rodata_size": 16,
+    "data_size": 16,
+    "bss_size": 4096,
+    "layout": {
+      "code_va": 117440768,
+      "code_size": 3216,
+      "code_insn_count": 768,
+      "const_pool_va": 117443852,
+      "rodata_va": 117443984,
+      "rodata_size": 16,
+      "data_va": 117444000,
+      "data_size": 16,
+      "bss_va": 117444016,
+      "bss_size": 4096
+    }
+  }
+]

@@ -1,0 +1,114 @@
+{
+  "target": {
+    "game": "Monster Hunter XX (3DS, JP v1.4.0)",
+    "base_title_id": "0004000000197100",
+    "update_title_id": "0004000E00197100",
+    "code_bin_sha256": "6f66928e0deecdcd20c3b0e67c614e6313dfe92c8dc0b9ba2d7a906d1efe4fe8",
+    "va_base": "0x00100000",
+    "engine_tick_hz": 268111856
+  },
+  "lcd_60hz_fix": {
+    "stock_frame_ticks": 4481136,
+    "stock_refresh_hz": 59.83122493939037,
+    "stock_beat_seconds_at_60fps": 5.925042,
+    "fixed_frame_ticks": 4468531,
+    "fixed_refresh_hz": 59.99999910485124,
+    "unmodified_emu_cheat_fps_f32_hex": "0x426F532D",
+    "modified_60hz_emu_cheat_fps_f32_hex": "0x42700000",
+    "windows_frame_limiter": "CREATE_WAITABLE_TIMER_HIGH_RESOLUTION + timeBeginPeriod(1) + 200us YieldProcessor spin tail"
+  },
+  "symbols_3ds_vs_switch": {
+    "G_SYS": {
+      "ds3_va": "0x00D4BD4C",
+      "switch_va": "0x02326764",
+      "offsets": {
+        "SYS_FPS_BASE": "0x2C",
+        "SYS_MAX_FPS": "0x30",
+        "SYS_STEP": { "ds3": "0x5C", "switch": "0x68", "type": "f32" },
+        "SYS_TICK_HZ": { "ds3": "0x1B0", "value": 268111856 }
+      }
+    },
+    "MhHitAtk_update": {
+      "ds3_va": "0x0099BFDC",
+      "ds3_vtable": "0x00CF955C+0x18",
+      "switch_va": "0x0036919C",
+      "orig_words": ["0xE92D41F0", "0xE1A04000"],
+      "trampoline": {
+        "exec_va": "0x000F0000",
+        "br_va": "0x000F0004",
+        "br_encoding": "0xEA22AFF5",
+        "ret_va": "0x000F0008",
+        "svc_enter": "0x00F0",
+        "svc_exit": "0x00F1"
+      },
+      "offsets": {
+        "AT_ALIVE": { "ds3": "0x05", "type": "u8" },
+        "AT_OWNER": { "ds3": "0x0C", "type": "u32" },
+        "AT_VIA": { "ds3": "0x10", "type": "u8" },
+        "AT_FLAGS": { "ds3": "0x31", "type": "u8", "bit1": "motion_speed_scaled" },
+        "AT_DELAY": { "ds3": "0x5C", "type": "f32" },
+        "AT_OPEN": { "ds3": "0x60", "type": "f32" },
+        "AT_KIND": { "ds3": "0x6D", "type": "u8", "values": { "1": "hunter", "2": "monster" } },
+        "OWN_SPEED": { "ds3": "0x2A4", "switch": "0x50C", "type": "f32" }
+      }
+    },
+    "uShellPlw04_000_update": {
+      "ds3_va": "0x00500270",
+      "ds3_vtable": "0x00CDF2E0+0x24",
+      "ds3_dti": "0x00D87668",
+      "switch_va": "0x0066C880",
+      "orig_words": ["0xE92D43F0", "0xE1A04000"],
+      "trampoline": {
+        "exec_va": "0x000F0010",
+        "br_va": "0x000F0014",
+        "br_encoding": "0xEA104096",
+        "ret_va": "0x000F0018",
+        "svc_enter": "0x00F2",
+        "svc_exit": "0x00F3"
+      },
+      "offsets": {
+        "SH_STEP": { "ds3": "0x1C", "type": "f32" },
+        "SH_POS": { "ds3": "0x40", "type": "f32[3]" },
+        "SH_AGE": { "ds3": "0xFFC", "switch": "0x1378", "type": "f32" },
+        "SH_AGE_WAS": { "ds3": "0x1000", "switch": "0x137C", "type": "f32" },
+        "SH_HITS": { "ds3": "0x1258", "ds3_type": "u8", "switch": "0x15D8", "switch_type": "u16" }
+      }
+    },
+    "uShellPlw10_000_update": {
+      "ds3_va": "0x0050A92C",
+      "ds3_vtable": "0x00CDFF88+0x24",
+      "ds3_dti": "0x00D87868",
+      "switch_va": "0x0067957C",
+      "orig_words": ["0xE92D41F0", "0xE1A04000"],
+      "trampoline": {
+        "exec_va": "0x000F0020",
+        "br_va": "0x000F0024",
+        "br_encoding": "0xEA106A41",
+        "ret_va": "0x000F0028",
+        "svc_enter": "0x00F4",
+        "svc_exit": "0x00F5"
+      },
+      "offsets": {
+        "SH_STEP": { "ds3": "0x1C", "type": "f32" },
+        "SH_POS": { "ds3": "0x40", "type": "f32[3]" },
+        "SH_AGE": { "ds3": "0xFFC", "switch": "0x1378", "type": "f32" },
+        "SH_AGE_WAS": { "ds3": "0x1000", "switch": "0x137C", "type": "f32" },
+        "AR_VEL": { "ds3": "0xCB8", "switch": "0x1010", "type": "f32[3]" },
+        "AR_SLOW": { "ds3": "0x1264", "switch": "0x15EC", "type": "f32" },
+        "AR_REARM": { "ds3": "0x108C", "switch": "0x1404", "type": "f32" }
+      }
+    }
+  },
+  "plugin_3gx_compat_fix": {
+    "svc": "0xA0 (MapProcessMemoryEx)",
+    "luma3ds_6arg_sentinel_r0": "0xFFFFFFF2",
+    "flags_reg": "r5 (bit 0 = MAPEXFLAGS_PRIVATE)",
+    "dst_process_handle_reg": "r6",
+    "unmap_svc": "0xA1 (UnmapProcessMemoryEx: allow MemoryState::Private in addition to Continuous)"
+  },
+  "citra_2104_base_commit": "70403123c78d42008fb00c5f134192062559f9b1",
+  "diagnostic_env_vars": [
+    "CITRA_NO_MHXX_ATKSTEP=1",
+    "CITRA_NO_MHXX_SHELLSTEP=1"
+  ]
+}

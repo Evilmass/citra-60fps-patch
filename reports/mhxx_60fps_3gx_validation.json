@@ -1,0 +1,26 @@
+[
+  {
+    "plugin": "mhxx_60fps_fix.3gx",
+    "bootloader_checksum_verified": true,
+    "signature_guard_verified": true,
+    "fps_const_word": "0x41F00000",
+    "atkstep_monster_open": 21.802,
+    "atkstep_hunter_delay": 1.5,
+    "shellstep_w04_4frame_pos": 800.5,
+    "shellstep_w10_arrow1_pos": 340.0,
+    "shellstep_w10_arrow2_pos": 340.0,
+    "status": "PASSED"
+  },
+  {
+    "plugin": "mhxx_60fps_allinone_lcd5983.3gx",
+    "bootloader_checksum_verified": true,
+    "signature_guard_verified": true,
+    "fps_const_word": "0x426F532D",
+    "atkstep_monster_open": 21.802,
+    "atkstep_hunter_delay": 1.5,
+    "shellstep_w04_4frame_pos": 800.5,
+    "shellstep_w10_arrow1_pos": 340.0,
+    "shellstep_w10_arrow2_pos": 340.0,
+    "status": "PASSED"
+  }
+]

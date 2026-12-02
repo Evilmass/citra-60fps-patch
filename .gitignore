@@ -1,0 +1,7 @@
+# Large prebuilt Windows binaries (reproducible via patches/ + Citra 2104 70403123c)
+bin/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
